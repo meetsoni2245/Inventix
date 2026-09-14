@@ -1,0 +1,9 @@
+{
+  "name": "@inventix/api",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "ts-node-dev src/server.ts",
+    "build": "tsc"
+  }
+}
