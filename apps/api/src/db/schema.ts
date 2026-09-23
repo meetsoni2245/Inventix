@@ -102,6 +102,26 @@ export const stockEvents = sqliteTable('stock_events', {
 export type StockEvent = typeof stockEvents.$inferSelect;
 export type NewStockEvent = typeof stockEvents.$inferInsert;
 
+export const suppliers = sqliteTable('suppliers', {
+  id: text('id')
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  name: text('name').notNull(),
+  email: text('email'),
+  phone: text('phone'),
+  address: text('address'),
+  createdAt: text('created_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+  updatedAt: text('updated_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+});
+
+export type Supplier = typeof suppliers.$inferSelect;
+export type NewSupplier = typeof suppliers.$inferInsert;
+
+
 
 
 
