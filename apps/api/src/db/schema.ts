@@ -190,6 +190,28 @@ export const forecasts = sqliteTable('forecasts', {
 export type Forecast = typeof forecasts.$inferSelect;
 export type NewForecast = typeof forecasts.$inferInsert;
 
+export const replenishments = sqliteTable('replenishments', {
+  id: text('id')
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  productId: text('product_id')
+    .notNull()
+    .references(() => products.id),
+  recommendedQuantity: integer('recommended_quantity').notNull(),
+  reason: text('reason'),
+  status: text('status').notNull().default('pending'),
+  createdAt: text('created_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+  updatedAt: text('updated_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+});
+
+export type Replenishment = typeof replenishments.$inferSelect;
+export type NewReplenishment = typeof replenishments.$inferInsert;
+
+
 
 
 
