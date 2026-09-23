@@ -1,1 +1,4 @@
-// TODO: Database schema definition
+// Database schema definitions
+
+export {};
+
