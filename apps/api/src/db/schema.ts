@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: text('id')
@@ -170,6 +170,26 @@ export const returns = sqliteTable('returns', {
 
 export type Return = typeof returns.$inferSelect;
 export type NewReturn = typeof returns.$inferInsert;
+
+export const forecasts = sqliteTable('forecasts', {
+  id: text('id')
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  productId: text('product_id')
+    .notNull()
+    .references(() => products.id),
+  forecastDate: text('forecast_date').notNull(),
+  predictedQuantity: integer('predicted_quantity').notNull(),
+  modelName: text('model_name').notNull(),
+  confidence: real('confidence'),
+  createdAt: text('created_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+});
+
+export type Forecast = typeof forecasts.$inferSelect;
+export type NewForecast = typeof forecasts.$inferInsert;
+
 
 
 
