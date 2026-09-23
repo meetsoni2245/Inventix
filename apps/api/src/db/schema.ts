@@ -150,6 +150,28 @@ export const purchaseOrders = sqliteTable('purchase_orders', {
 export type PurchaseOrder = typeof purchaseOrders.$inferSelect;
 export type NewPurchaseOrder = typeof purchaseOrders.$inferInsert;
 
+export const returns = sqliteTable('returns', {
+  id: text('id')
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  productId: text('product_id')
+    .notNull()
+    .references(() => products.id),
+  quantity: integer('quantity').notNull(),
+  reason: text('reason'),
+  status: text('status').notNull().default('pending'),
+  returnedAt: text('returned_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+  createdAt: text('created_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+});
+
+export type Return = typeof returns.$inferSelect;
+export type NewReturn = typeof returns.$inferInsert;
+
+
 
 
 
