@@ -63,4 +63,26 @@ export const inventory = sqliteTable('inventory', {
 export type Inventory = typeof inventory.$inferSelect;
 export type NewInventory = typeof inventory.$inferInsert;
 
+export const sales = sqliteTable('sales', {
+  id: text('id')
+    .primaryKey()
+    .$defaultFn(() => crypto.randomUUID()),
+  productId: text('product_id')
+    .notNull()
+    .references(() => products.id),
+  quantity: integer('quantity').notNull(),
+  unitPriceInCents: integer('unit_price_in_cents').notNull(),
+  totalPriceInCents: integer('total_price_in_cents').notNull(),
+  soldAt: text('sold_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+  createdAt: text('created_at')
+    .notNull()
+    .default(sql`(CURRENT_TIMESTAMP)`),
+});
+
+export type Sale = typeof sales.$inferSelect;
+export type NewSale = typeof sales.$inferInsert;
+
+
 
