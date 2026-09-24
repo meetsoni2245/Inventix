@@ -6,3 +6,4 @@ build/
 __pycache__/
 *.pyc
 .venv/
+database/inventix.db
