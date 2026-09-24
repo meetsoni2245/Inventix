@@ -59,7 +59,7 @@ export async function createProduct(data: NewProduct): Promise<Product> {
     throw new ConflictError(`Product with SKU '${data.sku}' already exists`);
   }
 
-  if (data.barcode) {
+  if (data.barcode !== undefined && data.barcode !== null) {
     const existingBarcode = await repository.findByBarcode(data.barcode);
     if (existingBarcode) {
       throw new ConflictError(`Product with Barcode '${data.barcode}' already exists`);
