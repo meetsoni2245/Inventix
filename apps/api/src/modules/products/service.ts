@@ -1,29 +1,9 @@
 import type { NewProduct, Product } from '../../db/schema';
+
+import { ConflictError, NotFoundError } from '../../utils/errors';
 import * as repository from './repository';
 
-export class AppError extends Error {
-  constructor(
-    message: string,
-    public statusCode: number = 500
-  ) {
-    super(message);
-    this.name = 'AppError';
-  }
-}
-
-export class NotFoundError extends AppError {
-  constructor(message: string = 'Resource not found') {
-    super(message, 404);
-    this.name = 'NotFoundError';
-  }
-}
-
-export class ConflictError extends AppError {
-  constructor(message: string = 'Resource conflict') {
-    super(message, 409);
-    this.name = 'ConflictError';
-  }
-}
+export { AppError, ConflictError, NotFoundError } from '../../utils/errors';
 
 export async function getProducts(): Promise<Product[]> {
   return repository.findAll();
@@ -69,10 +49,7 @@ export async function createProduct(data: NewProduct): Promise<Product> {
   return repository.create(data);
 }
 
-export async function updateProduct(
-  id: string,
-  data: Partial<NewProduct>
-): Promise<Product> {
+export async function updateProduct(id: string, data: Partial<NewProduct>): Promise<Product> {
   const existing = await repository.findById(id);
   if (!existing) {
     throw new NotFoundError(`Product with ID '${id}' not found`);
@@ -85,11 +62,7 @@ export async function updateProduct(
     }
   }
 
-  if (
-    data.barcode !== undefined &&
-    data.barcode !== null &&
-    data.barcode !== existing.barcode
-  ) {
+  if (data.barcode !== undefined && data.barcode !== null && data.barcode !== existing.barcode) {
     const productWithBarcode = await repository.findByBarcode(data.barcode);
     if (productWithBarcode && productWithBarcode.id !== id) {
       throw new ConflictError(`Product with Barcode '${data.barcode}' already exists`);
