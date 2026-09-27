@@ -5,14 +5,19 @@ import salesRouter from '../modules/sales/routes';
 import stockEventsRouter from '../modules/stock-events/routes';
 import suppliersRouter from '../modules/suppliers/routes';
 import purchaseOrdersRouter from '../modules/purchase-orders/routes';
+import authRouter from '../modules/auth/routes';
+import { authenticate } from '../middleware/auth';
+import usersRouter from '../modules/users/routes';
 
 const router = Router();
 
-router.use('/inventory', inventoryRouter);
-router.use('/products', productsRouter);
-router.use('/sales', salesRouter);
-router.use('/stock-events', stockEventsRouter);
-router.use('/suppliers', suppliersRouter);
-router.use('/purchase-orders', purchaseOrdersRouter);
+router.use('/inventory', authenticate, inventoryRouter);
+router.use('/products', authenticate, productsRouter);
+router.use('/sales', authenticate, salesRouter);
+router.use('/stock-events', authenticate, stockEventsRouter);
+router.use('/suppliers', authenticate, suppliersRouter);
+router.use('/purchase-orders', authenticate, purchaseOrdersRouter);
+router.use('/auth', authRouter);
+router.use('/users', authenticate, usersRouter);
 
 export default router;
