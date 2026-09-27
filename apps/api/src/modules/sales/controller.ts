@@ -1,5 +1,5 @@
-// TODO: Sales controller
 import type { NextFunction, Request, Response } from 'express';
+import { createSaleSchema } from './schema';
 import * as service from './service';
 
 export async function getSales(_req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -35,7 +35,8 @@ export async function getSalesByProductId(
 
 export async function createSale(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    const sale = await service.createSale(req.body);
+    const input = createSaleSchema.parse(req.body);
+    const sale = await service.createSale(input);
     res.status(201).json(sale);
   } catch (error) {
     next(error);
