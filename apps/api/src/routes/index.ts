@@ -9,6 +9,8 @@ import authRouter from '../modules/auth/routes';
 import { authenticate } from '../middleware/auth';
 import usersRouter from '../modules/users/routes';
 import returnsRouter from '../modules/returns/routes';
+import forecastsRouter from '../modules/forecasts/routes';
+import replenishmentRouter from '../modules/replenishment/routes';
 
 const router = Router();
 
@@ -21,5 +23,7 @@ router.use('/purchase-orders', authenticate, purchaseOrdersRouter);
 router.use('/returns', authenticate, returnsRouter);
 router.use('/auth', authRouter);
 router.use('/users', authenticate, usersRouter);
+router.use('/forecasts', authenticate, forecastsRouter);
+router.use('/replenishments', authenticate, replenishmentRouter);
 
 export default router;
