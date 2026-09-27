@@ -14,4 +14,3 @@ if (dbDir && dbDir !== '.' && !fs.existsSync(dbDir)) {
 
 export const sqlite = new Database(dbPath);
 export const db = drizzle(sqlite, { schema });
-

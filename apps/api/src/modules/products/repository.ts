@@ -26,23 +26,13 @@ export async function create(data: NewProduct): Promise<Product> {
   return product;
 }
 
-export async function update(
-  id: string,
-  data: Partial<NewProduct>
-): Promise<Product | undefined> {
-  const [product] = await db
-    .update(products)
-    .set(data)
-    .where(eq(products.id, id))
-    .returning();
+export async function update(id: string, data: Partial<NewProduct>): Promise<Product | undefined> {
+  const [product] = await db.update(products).set(data).where(eq(products.id, id)).returning();
   return product;
 }
 
 export async function deleteProduct(id: string): Promise<Product | undefined> {
-  const [product] = await db
-    .delete(products)
-    .where(eq(products.id, id))
-    .returning();
+  const [product] = await db.delete(products).where(eq(products.id, id)).returning();
   return product;
 }
 

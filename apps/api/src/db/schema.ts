@@ -210,12 +210,3 @@ export const replenishments = sqliteTable('replenishments', {
 
 export type Replenishment = typeof replenishments.$inferSelect;
 export type NewReplenishment = typeof replenishments.$inferInsert;
-
-
-
-
-
-
-
-
-

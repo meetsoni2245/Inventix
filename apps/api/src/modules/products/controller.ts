@@ -1,11 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import * as service from './service';
 
-export async function getProducts(
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> {
+export async function getProducts(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
     const products = await service.getProducts();
     res.status(200).json(products);
