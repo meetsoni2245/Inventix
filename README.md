@@ -1,41 +1,403 @@
-# Inventix
+Inventix
 
 Inventory management, forecasting, and replenishment platform.
 
-## Architecture Overview
+Overview
 
-Inventix is organized as a monorepo containing separate web, API, and AI services.
+Inventix is a monorepo-based inventory management platform designed to manage products, inventory, sales, stock movements, suppliers, purchase orders, returns, forecasting, and replenishment.
 
-- **Web App (`apps/web`)**: PB
-- **API Service (`apps/api`)**: Madara
-- **AI Service (`apps/ai-service`)**: Zogeke
+The system is organized into three primary applications:
 
-## Project Structure
+Web App (apps/web): Frontend application
 
-```text
-apps/
-├── web/          # Frontend application
-├── api/          # Backend API service
-└── ai-service/   # AI and forecasting service
+API Service (apps/api): Backend REST API
 
-database/
-├── migrations/
-└── seed/
+AI Service (apps/ai-service): AI and forecasting service
 
-packages/
-├── config/
-├── shared-types/
-└── validation/
+Architecture
 
-scripts/
-├── generate-sales-data.py
-├── reset-database.ts
-└── seed-demo-data.ts
+                         ┌──────────────────────┐
+                         │      Web App         │
+                         │ React + TypeScript   │
+                         │ Vite + Tailwind CSS  │
+                         └──────────┬───────────┘
+                                    │
+                              REST API / JSON
+                                    │
+                                    ▼
+                         ┌──────────────────────┐
+                         │     API Service      │
+                         │ Node.js + Express    │
+                         │ JWT Authentication   │
+                         └──────────┬───────────┘
+                                    │
+                    ┌───────────────┼────────────────┐
+                    │               │                │
+                    ▼               ▼                ▼
+             ┌────────────┐  ┌─────────────┐  ┌─────────────┐
+             │   SQLite   │  │   Drizzle   │  │ AI Service  │
+             │  Database  │  │     ORM     │  │   FastAPI   │
+             └────────────┘  └─────────────┘  └─────────────┘
+                                                   │
+                                                   ▼
+                                      Forecasting / ML Processing
 
-docs/
-├── ai-methodology.md
-├── api-contract.md
-├── architecture.md
-├── business-rules.md
-├── database-design.md
-└── team-responsibilities.md
+Repository Structure
+
+Inventix/
+├── apps/
+│   ├── web/
+│   ├── api/
+│   └── ai-service/
+├── database/
+│   ├── migrations/
+│   └── seed/
+├── packages/
+│   ├── config/
+│   ├── shared-types/
+│   └── validation/
+├── scripts/
+│   ├── generate-sales-data.py
+│   ├── reset-database.ts
+│   └── seed-demo-data.ts
+├── docs/
+│   ├── ai-methodology.md
+│   ├── api-contract.md
+│   ├── architecture.md
+│   ├── business-rules.md
+│   ├── database-design.md
+│   └── team-responsibilities.md
+├── README.md
+└── package.json
+
+Technology Stack
+
+Frontend
+
+React
+
+TypeScript
+
+Vite
+
+Tailwind CSS
+
+Recharts
+
+ZXing
+
+Backend
+
+Node.js
+
+Express.js
+
+TypeScript
+
+JWT
+
+Zod
+
+bcryptjs
+
+Database
+
+SQLite
+
+Drizzle ORM
+
+better-sqlite3
+
+Drizzle Kit
+
+AI / Data Science
+
+Python
+
+FastAPI
+
+Pandas
+
+NumPy
+
+scikit-learn
+
+Development Tools
+
+Git
+
+GitHub
+
+Postman
+
+ESLint
+
+Prettier
+
+Core Modules
+
+Authentication
+
+Users
+
+Products
+
+Inventory
+
+Sales
+
+Stock Events
+
+Suppliers
+
+Purchase Orders
+
+Returns
+
+Forecasts
+
+Replenishments
+
+Backend API
+
+Backend location:
+
+apps/api/
+
+API base path:
+
+/api
+
+Routes:
+
+/api/auth
+/api/users
+/api/products
+/api/inventory
+/api/sales
+/api/stock-events
+/api/suppliers
+/api/purchase-orders
+/api/returns
+/api/forecasts
+/api/replenishments
+
+Health endpoint:
+
+/health
+
+The backend follows a modular structure using routes, controllers, services, repositories, and validation schemas.
+
+Authentication
+
+Inventix uses JWT-based authentication.
+
+Passwords are hashed using bcrypt. Protected business routes require:
+
+Authorization: Bearer <token>
+
+Database
+
+Inventix currently uses SQLite with Drizzle ORM and better-sqlite3.
+
+Runtime database:
+
+database/inventix.db
+
+Current tables:
+
+users
+
+products
+
+inventory
+
+sales
+
+stock_events
+
+suppliers
+
+purchase_orders
+
+returns
+
+forecasts
+
+replenishments
+
+Core Workflows
+
+Sales
+
+Create Sale
+    ↓
+Validate Input
+    ↓
+Find Product
+    ↓
+Find Inventory
+    ↓
+Check Available Stock
+    ↓
+Calculate Total
+    ↓
+Decrease Inventory
+    ↓
+Create SALE Stock Event
+    ↓
+Create Sale Record
+
+Sales and inventory changes are handled in a database transaction.
+
+Returns
+
+Create Return
+    ↓
+Validate Input
+    ↓
+Find Product
+    ↓
+Find Inventory
+    ↓
+Increase Inventory
+    ↓
+Create RETURN Stock Event
+    ↓
+Create Return Record
+
+Return inventory changes and return creation are handled in a database transaction.
+
+Forecasting and Replenishment
+
+Historical Sales
+       ↓
+Forecast
+       ↓
+Demand Prediction
+       ↓
+Replenishment Recommendation
+       ↓
+Purchase Order
+       ↓
+Inventory
+
+Team Responsibilities
+
+Madara
+
+Backend, database, and system integration.
+
+PB
+
+Frontend development.
+
+Zogeke
+
+AI and machine-learning functionality.
+
+Current Development Status
+
+Implemented
+
+API architecture
+
+Express backend
+
+TypeScript configuration
+
+SQLite database
+
+Drizzle ORM
+
+Database migrations
+
+JWT authentication
+
+User management
+
+Product management
+
+Inventory management
+
+Sales management
+
+Stock-event tracking
+
+Supplier management
+
+Purchase-order CRUD
+
+Returns management
+
+Forecast CRUD
+
+Replenishment CRUD
+
+Input validation
+
+Centralized error handling
+
+Code-quality tooling
+
+In Progress / Planned
+
+Purchase-order inventory receiving
+
+Forecasting pipeline integration
+
+Replenishment recommendation engine
+
+AI/API integration
+
+Frontend/API integration
+
+Automated end-to-end testing
+
+Production configuration
+
+Development
+
+Install dependencies:
+
+npm install
+
+Run the API:
+
+npm run dev --prefix apps/api
+
+Type-check:
+
+npm run typecheck --prefix apps/api
+
+Format:
+
+npm run format --prefix apps/api
+
+Lint:
+
+npm run lint --prefix apps/api
+
+Development Principles
+
+Keep business logic in services.
+
+Keep database access in repositories.
+
+Validate external input at the API boundary.
+
+Never trust client-provided financial calculations.
+
+Use transactions for multi-step inventory operations.
+
+Keep authentication separate from business logic.
+
+Keep AI processing separate from the main API.
+
+Keep frontend and backend responsibilities separated.
+
+Prefer explicit business rules over implicit behavior.
+
+Project Status
+
+Inventix is under active development. The backend transactional foundation is implemented, while frontend integration, AI forecasting, replenishment intelligence, and several end-to-end workflows continue to be developed.
