@@ -42,24 +42,29 @@ Architecture
                                                    ▼
                                       Forecasting / ML Processing
 
-Repository Structure
+## Repository Structure
 
+```text
 Inventix/
 ├── apps/
 │   ├── web/
 │   ├── api/
 │   └── ai-service/
+│
 ├── database/
 │   ├── migrations/
 │   └── seed/
+│
 ├── packages/
 │   ├── config/
 │   ├── shared-types/
 │   └── validation/
+│
 ├── scripts/
 │   ├── generate-sales-data.py
 │   ├── reset-database.ts
 │   └── seed-demo-data.ts
+│
 ├── docs/
 │   ├── ai-methodology.md
 │   ├── api-contract.md
@@ -67,8 +72,10 @@ Inventix/
 │   ├── business-rules.md
 │   ├── database-design.md
 │   └── team-responsibilities.md
+│
 ├── README.md
 └── package.json
+```
 
 Technology Stack
 
