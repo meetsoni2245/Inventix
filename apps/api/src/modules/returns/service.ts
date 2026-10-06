@@ -1,5 +1,4 @@
-// TODO: Returns service
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db, sqlite } from '../../db';
 import {
   inventory,
@@ -31,61 +30,21 @@ export async function getReturnsByProductId(productId: string): Promise<Return[]
 }
 
 export async function createReturn(data: NewReturn): Promise<Return> {
-  let createdReturn: Return | undefined;
+  const product = db.select().from(products).where(eq(products.id, data.productId)).get();
 
-  const transaction = sqlite.transaction(() => {
-    const product = db.select().from(products).where(eq(products.id, data.productId)).get();
+  if (!product) {
+    throw new NotFoundError(`Product with ID '${data.productId}' not found`);
+  }
 
-    if (!product) {
-      throw new NotFoundError(`Product with ID '${data.productId}' not found`);
-    }
+  const stock = db.select().from(inventory).where(eq(inventory.productId, data.productId)).get();
 
-    const stock = db.select().from(inventory).where(eq(inventory.productId, data.productId)).get();
+  if (!stock) {
+    throw new NotFoundError(`Inventory for product '${data.productId}' not found`);
+  }
 
-    if (!stock) {
-      throw new NotFoundError(`Inventory for product '${data.productId}' not found`);
-    }
+  const returnRecord = await repository.create(data);
 
-    const updatedStock = db
-      .update(inventory)
-      .set({
-        quantity: stock.quantity + data.quantity,
-      })
-      .where(eq(inventory.id, stock.id))
-      .returning()
-      .get();
-
-    if (!updatedStock) {
-      throw new ConflictError('Inventory could not be updated');
-    }
-
-    db.insert(stockEvents)
-      .values({
-        productId: data.productId,
-        eventType: 'RETURN',
-        quantity: data.quantity,
-        reason: data.reason ?? 'Inventory increased for returned item',
-      })
-      .run();
-
-    const returnData: NewReturn = {
-      productId: data.productId,
-      quantity: data.quantity,
-      ...(data.reason !== undefined && { reason: data.reason }),
-      ...(data.status !== undefined && { status: data.status }),
-      ...(data.returnedAt !== undefined && { returnedAt: data.returnedAt }),
-    };
-
-    createdReturn = db.insert(returns).values(returnData).returning().get();
-
-    if (!createdReturn) {
-      throw new ConflictError('Return could not be created');
-    }
-  });
-
-  transaction();
-
-  return createdReturn!;
+  return returnRecord;
 }
 
 export async function updateReturn(id: string, data: Partial<NewReturn>): Promise<Return> {
@@ -93,6 +52,101 @@ export async function updateReturn(id: string, data: Partial<NewReturn>): Promis
 
   if (!existing) {
     throw new NotFoundError(`Return with ID '${id}' not found`);
+  }
+
+  if (data.status === 'received') {
+    if (existing.status !== 'pending') {
+      throw new ConflictError(
+        `Return with ID '${id}' is not in pending status (current status: '${existing.status}')`
+      );
+    }
+
+    let updatedReturn: Return | undefined;
+
+    const transaction = sqlite.transaction(() => {
+      const returnRecord = db.select().from(returns).where(eq(returns.id, id)).get();
+
+      if (!returnRecord) {
+        throw new NotFoundError(`Return with ID '${id}' not found`);
+      }
+
+      if (returnRecord.status !== 'pending') {
+        throw new ConflictError(
+          `Return with ID '${id}' is not in pending status (current status: '${returnRecord.status}')`
+        );
+      }
+
+      const product = db
+        .select()
+        .from(products)
+        .where(eq(products.id, returnRecord.productId))
+        .get();
+
+      if (!product) {
+        throw new NotFoundError(`Product with ID '${returnRecord.productId}' not found`);
+      }
+
+      const stock = db
+        .select()
+        .from(inventory)
+        .where(eq(inventory.productId, returnRecord.productId))
+        .get();
+
+      if (!stock) {
+        throw new NotFoundError(`Inventory for product '${returnRecord.productId}' not found`);
+      }
+
+      const quantityToReceive = returnRecord.quantity;
+
+      const updatedStock = db
+        .update(inventory)
+        .set({
+          quantity: stock.quantity + quantityToReceive,
+          updatedAt: sql`(CURRENT_TIMESTAMP)`,
+        })
+        .where(eq(inventory.id, stock.id))
+        .returning()
+        .get();
+
+      if (!updatedStock) {
+        throw new ConflictError('Inventory could not be updated');
+      }
+
+      const stockEvent = db
+        .insert(stockEvents)
+        .values({
+          productId: returnRecord.productId,
+          eventType: 'RETURN',
+          quantity: quantityToReceive,
+          reason: data.reason ?? returnRecord.reason ?? 'Inventory increased for returned item',
+        })
+        .returning()
+        .get();
+
+      if (!stockEvent) {
+        throw new ConflictError('Stock event could not be created');
+      }
+
+      const { quantity, ...updateFields } = data;
+
+      updatedReturn = db
+        .update(returns)
+        .set({
+          ...updateFields,
+          status: 'received',
+        })
+        .where(eq(returns.id, id))
+        .returning()
+        .get();
+
+      if (!updatedReturn) {
+        throw new ConflictError('Return could not be updated');
+      }
+    });
+
+    transaction();
+
+    return updatedReturn!;
   }
 
   const returnRecord = await repository.update(id, data);
