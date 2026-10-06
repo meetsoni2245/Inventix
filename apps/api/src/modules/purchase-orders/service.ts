@@ -35,6 +35,9 @@ export async function getPurchaseOrdersByProductId(productId: string): Promise<P
 }
 
 export async function createPurchaseOrder(data: NewPurchaseOrder): Promise<PurchaseOrder> {
+  if (data.status === 'received') {
+    throw new ConflictError("Cannot create a purchase order with status 'received'");
+  }
   return repository.create(data);
 }
 
@@ -46,6 +49,14 @@ export async function updatePurchaseOrder(
 
   if (!existing) {
     throw new NotFoundError(`Purchase order with ID '${id}' not found`);
+  }
+
+  if (existing.status === 'received') {
+    throw new ConflictError(`Purchase order with ID '${id}' is already received`);
+  }
+
+  if (data.status === 'received') {
+    throw new ConflictError("Cannot update purchase order status to 'received'");
   }
 
   const purchaseOrder = await repository.update(id, data);
@@ -147,6 +158,10 @@ export async function deletePurchaseOrder(id: string): Promise<PurchaseOrder> {
 
   if (!existing) {
     throw new NotFoundError(`Purchase order with ID '${id}' not found`);
+  }
+
+  if (existing.status === 'received') {
+    throw new ConflictError(`Purchase order with ID '${id}' is already received`);
   }
 
   const purchaseOrder = await repository.delete(id);
