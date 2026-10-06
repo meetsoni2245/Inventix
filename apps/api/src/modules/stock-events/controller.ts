@@ -1,5 +1,6 @@
 // TODO: Stock-events controller
 import type { NextFunction, Request, Response } from 'express';
+import { createStockEventSchema } from './schema';
 import * as service from './service';
 
 export async function getStockEvents(
@@ -47,7 +48,8 @@ export async function createStockEvent(
   next: NextFunction
 ): Promise<void> {
   try {
-    const event = await service.createStockEvent(req.body);
+    const input = createStockEventSchema.parse(req.body);
+    const event = await service.createStockEvent(input);
     res.status(201).json(event);
   } catch (error) {
     next(error);

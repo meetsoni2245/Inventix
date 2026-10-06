@@ -1,5 +1,6 @@
 // TODO: Inventory controller
 import type { NextFunction, Request, Response } from 'express';
+import { createInventorySchema, updateInventorySchema } from './schema';
 import * as service from './service';
 
 export async function getInventory(
@@ -47,7 +48,8 @@ export async function createInventory(
   next: NextFunction
 ): Promise<void> {
   try {
-    const inventory = await service.createInventory(req.body);
+    const input = createInventorySchema.parse(req.body);
+    const inventory = await service.createInventory(input);
     res.status(201).json(inventory);
   } catch (error) {
     next(error);
@@ -60,7 +62,8 @@ export async function updateInventory(
   next: NextFunction
 ): Promise<void> {
   try {
-    const inventory = await service.updateInventory(String(req.params.id), req.body);
+    const input = updateInventorySchema.parse(req.body);
+    const inventory = await service.updateInventory(String(req.params.id), input);
     res.status(200).json(inventory);
   } catch (error) {
     next(error);

@@ -1,6 +1,15 @@
 // TODO: Purchase-orders service
-import type { NewPurchaseOrder, PurchaseOrder } from '../../db/schema';
-import { NotFoundError } from '../../utils/errors';
+import { eq } from 'drizzle-orm';
+import { db, sqlite } from '../../db';
+import {
+  inventory,
+  products,
+  purchaseOrders,
+  stockEvents,
+  type NewPurchaseOrder,
+  type PurchaseOrder,
+} from '../../db/schema';
+import { ConflictError, NotFoundError } from '../../utils/errors';
 import * as repository from './repository';
 
 export async function getPurchaseOrders(): Promise<PurchaseOrder[]> {
@@ -46,6 +55,91 @@ export async function updatePurchaseOrder(
   }
 
   return purchaseOrder;
+}
+
+export async function receivePurchaseOrder(id: string): Promise<PurchaseOrder> {
+  let receivedPurchaseOrder: PurchaseOrder | undefined;
+
+  const transaction = sqlite.transaction(() => {
+    const purchaseOrder = db
+      .select()
+      .from(purchaseOrders)
+      .where(eq(purchaseOrders.id, id))
+      .get();
+
+    if (!purchaseOrder) {
+      throw new NotFoundError(`Purchase order with ID '${id}' not found`);
+    }
+
+    if (purchaseOrder.status !== 'pending') {
+      throw new ConflictError(`Purchase order with ID '${id}' is not receivable`);
+    }
+
+    const product = db
+      .select()
+      .from(products)
+      .where(eq(products.id, purchaseOrder.productId))
+      .get();
+
+    if (!product) {
+      throw new NotFoundError(`Product with ID '${purchaseOrder.productId}' not found`);
+    }
+
+    const stock = db
+      .select()
+      .from(inventory)
+      .where(eq(inventory.productId, purchaseOrder.productId))
+      .get();
+
+    if (!stock) {
+      throw new NotFoundError(`Inventory for product '${purchaseOrder.productId}' not found`);
+    }
+
+    const updatedStock = db
+      .update(inventory)
+      .set({
+        quantity: stock.quantity + purchaseOrder.quantity,
+      })
+      .where(eq(inventory.id, stock.id))
+      .returning()
+      .get();
+
+    if (!updatedStock) {
+      throw new ConflictError('Inventory could not be updated');
+    }
+
+    const stockEvent = db
+      .insert(stockEvents)
+      .values({
+        productId: purchaseOrder.productId,
+        eventType: 'STOCK_IN',
+        quantity: purchaseOrder.quantity,
+        reason: `Purchase order ${purchaseOrder.id} received`,
+      })
+      .returning()
+      .get();
+
+    if (!stockEvent) {
+      throw new ConflictError('Stock event could not be created');
+    }
+
+    receivedPurchaseOrder = db
+      .update(purchaseOrders)
+      .set({
+        status: 'received',
+      })
+      .where(eq(purchaseOrders.id, id))
+      .returning()
+      .get();
+
+    if (!receivedPurchaseOrder) {
+      throw new ConflictError('Purchase order could not be marked received');
+    }
+  });
+
+  transaction();
+
+  return receivedPurchaseOrder!;
 }
 
 export async function deletePurchaseOrder(id: string): Promise<PurchaseOrder> {

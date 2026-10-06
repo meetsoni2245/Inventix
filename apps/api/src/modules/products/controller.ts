@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { createProductSchema, updateProductSchema } from './schema';
 import * as service from './service';
 
 export async function getProducts(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -55,7 +56,8 @@ export async function createProduct(
   next: NextFunction
 ): Promise<void> {
   try {
-    const product = await service.createProduct(req.body);
+    const input = createProductSchema.parse(req.body);
+    const product = await service.createProduct(input);
     res.status(201).json(product);
   } catch (error) {
     next(error);
@@ -68,7 +70,8 @@ export async function updateProduct(
   next: NextFunction
 ): Promise<void> {
   try {
-    const product = await service.updateProduct(req.params.id, req.body);
+    const input = updateProductSchema.parse(req.body);
+    const product = await service.updateProduct(req.params.id, input);
     res.status(200).json(product);
   } catch (error) {
     next(error);

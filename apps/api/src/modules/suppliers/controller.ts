@@ -1,5 +1,6 @@
 // TODO: Suppliers controller
 import type { NextFunction, Request, Response } from 'express';
+import { createSupplierSchema, updateSupplierSchema } from './schema';
 import * as service from './service';
 
 export async function getSuppliers(
@@ -34,7 +35,8 @@ export async function createSupplier(
   next: NextFunction
 ): Promise<void> {
   try {
-    const supplier = await service.createSupplier(req.body);
+    const input = createSupplierSchema.parse(req.body);
+    const supplier = await service.createSupplier(input);
     res.status(201).json(supplier);
   } catch (error) {
     next(error);
@@ -47,7 +49,8 @@ export async function updateSupplier(
   next: NextFunction
 ): Promise<void> {
   try {
-    const supplier = await service.updateSupplier(String(req.params.id), req.body);
+    const input = updateSupplierSchema.parse(req.body);
+    const supplier = await service.updateSupplier(String(req.params.id), input);
     res.status(200).json(supplier);
   } catch (error) {
     next(error);

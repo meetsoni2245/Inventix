@@ -1,5 +1,9 @@
 // TODO: Purchase-orders controller
 import type { NextFunction, Request, Response } from 'express';
+import {
+  createPurchaseOrderSchema,
+  updatePurchaseOrderSchema,
+} from './schema';
 import * as service from './service';
 
 export async function getPurchaseOrders(
@@ -62,7 +66,8 @@ export async function createPurchaseOrder(
   next: NextFunction
 ): Promise<void> {
   try {
-    const purchaseOrder = await service.createPurchaseOrder(req.body);
+    const input = createPurchaseOrderSchema.parse(req.body);
+    const purchaseOrder = await service.createPurchaseOrder(input);
     res.status(201).json(purchaseOrder);
   } catch (error) {
     next(error);
@@ -75,7 +80,21 @@ export async function updatePurchaseOrder(
   next: NextFunction
 ): Promise<void> {
   try {
-    const purchaseOrder = await service.updatePurchaseOrder(String(req.params.id), req.body);
+    const input = updatePurchaseOrderSchema.parse(req.body);
+    const purchaseOrder = await service.updatePurchaseOrder(String(req.params.id), input);
+    res.status(200).json(purchaseOrder);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function receivePurchaseOrder(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const purchaseOrder = await service.receivePurchaseOrder(String(req.params.id));
     res.status(200).json(purchaseOrder);
   } catch (error) {
     next(error);

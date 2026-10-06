@@ -10,6 +10,7 @@ router.get('/:id', controller.getPurchaseOrderById);
 
 router.get('/', controller.getPurchaseOrders);
 router.post('/', controller.createPurchaseOrder);
+router.post('/:id/receive', controller.receivePurchaseOrder);
 router.patch('/:id', controller.updatePurchaseOrder);
 router.delete('/:id', controller.deletePurchaseOrder);
 

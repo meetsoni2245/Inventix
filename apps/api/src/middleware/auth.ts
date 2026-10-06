@@ -46,3 +46,23 @@ export function authenticate(req: AuthenticatedRequest, res: Response, next: Nex
     });
   }
 }
+
+export function authorizeRoles(...roles: string[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({
+        error: { message: 'Authentication required' },
+      });
+      return;
+    }
+
+    if (!roles.includes(req.user.role)) {
+      res.status(403).json({
+        error: { message: 'Forbidden' },
+      });
+      return;
+    }
+
+    next();
+  };
+}
