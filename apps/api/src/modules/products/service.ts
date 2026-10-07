@@ -1,5 +1,6 @@
 import type { NewProduct, Product } from '../../db/schema';
-
+import { db, sqlite } from '../../db';
+import { inventory, products } from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../utils/errors';
 import * as repository from './repository';
 
@@ -46,7 +47,28 @@ export async function createProduct(data: NewProduct): Promise<Product> {
     }
   }
 
-  return repository.create(data);
+  let createdProduct: Product | undefined;
+
+  const transaction = sqlite.transaction(() => {
+    createdProduct = db.insert(products).values(data).returning().get();
+
+    if (!createdProduct) {
+      throw new ConflictError('Product could not be created');
+    }
+
+    db.insert(inventory)
+      .values({
+        productId: createdProduct.id,
+        quantity: 0,
+        reservedQuantity: 0,
+        reorderLevel: 0,
+      })
+      .run();
+  });
+
+  transaction();
+
+  return createdProduct!;
 }
 
 export async function updateProduct(id: string, data: Partial<NewProduct>): Promise<Product> {
