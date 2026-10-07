@@ -14,6 +14,10 @@ const envSchema = z.object({
     .string()
     .min(32, 'JWT_SECRET must be at least 32 characters')
     .default('inventix-development-secret-change-me-32chars'),
+  JWT_EXPIRES_IN: z
+    .string()
+    .min(1, 'JWT_EXPIRES_IN must not be empty')
+    .default('8h'),
 });
 
 const _env = envSchema.safeParse(process.env);

@@ -52,7 +52,8 @@ export async function loginUser(
       role: user.role,
       email: user.email,
     },
-    env.JWT_SECRET
+    env.JWT_SECRET,
+    { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
   );
 
   const { passwordHash: _, ...safeUser } = user;

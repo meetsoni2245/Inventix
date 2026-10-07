@@ -24,7 +24,7 @@ export function authenticate(req: AuthenticatedRequest, res: Response, next: Nex
   const token = authorization.slice(7);
 
   try {
-    const payload = jwt.verify(token, env.JWT_SECRET);
+    const payload = jwt.verify(token, env.JWT_SECRET, { ignoreExpiration: false });
 
     if (typeof payload !== 'object' || !payload.sub) {
       res.status(401).json({
