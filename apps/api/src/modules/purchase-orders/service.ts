@@ -38,6 +38,15 @@ export async function createPurchaseOrder(data: NewPurchaseOrder): Promise<Purch
   if (data.status === 'received') {
     throw new ConflictError("Cannot create a purchase order with status 'received'");
   }
+
+  const expectedTotal = data.quantity * data.unitPriceInCents;
+
+  if (data.totalPriceInCents !== expectedTotal) {
+    throw new ConflictError(
+      `Purchase order total (${data.totalPriceInCents}) must equal quantity × unit price (${expectedTotal})`
+    );
+  }
+
   return repository.create(data);
 }
 
@@ -57,6 +66,23 @@ export async function updatePurchaseOrder(
 
   if (data.status === 'received') {
     throw new ConflictError("Cannot update purchase order status to 'received'");
+  }
+
+  const finalQuantity = data.quantity ?? existing.quantity;
+  const finalUnitPrice = data.unitPriceInCents ?? existing.unitPriceInCents;
+  const expectedTotal = finalQuantity * finalUnitPrice;
+  const totalProvided = data.totalPriceInCents !== undefined;
+
+  if (totalProvided) {
+    if (data.totalPriceInCents !== expectedTotal) {
+      throw new ConflictError(
+        `Purchase order total (${data.totalPriceInCents}) must equal quantity × unit price (${expectedTotal})`
+      );
+    }
+  } else if (data.quantity !== undefined || data.unitPriceInCents !== undefined) {
+    throw new ConflictError(
+      'Cannot update quantity or unit price without a matching totalPriceInCents'
+    );
   }
 
   const purchaseOrder = await repository.update(id, data);
