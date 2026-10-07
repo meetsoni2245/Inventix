@@ -13,6 +13,9 @@ export const createInventorySchema = z.object({
     .number()
     .int('Reorder level must be an integer')
     .min(0, 'Reorder level must be >= 0'),
+}).refine((data) => data.reservedQuantity <= data.quantity, {
+  message: 'Reserved quantity cannot exceed quantity',
+  path: ['reservedQuantity'],
 });
 
 export const updateInventorySchema = z.object({
@@ -31,7 +34,16 @@ export const updateInventorySchema = z.object({
     .int('Reorder level must be an integer')
     .min(0, 'Reorder level must be >= 0')
     .optional(),
-});
+}).refine(
+  (data) =>
+    data.quantity === undefined ||
+    data.reservedQuantity === undefined ||
+    data.reservedQuantity <= data.quantity,
+  {
+    message: 'Reserved quantity cannot exceed quantity',
+    path: ['reservedQuantity'],
+  }
+);
 
 export type CreateInventoryInput = z.infer<typeof createInventorySchema>;
 export type UpdateInventoryInput = z.infer<typeof updateInventorySchema>;

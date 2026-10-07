@@ -2,6 +2,7 @@
 import type { Inventory, NewInventory } from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../utils/errors';
 import * as repository from './repository';
+import { resolveInventoryQuantities } from './stock-levels';
 
 export async function getInventory(): Promise<Inventory[]> {
   return repository.findAll();
@@ -34,6 +35,11 @@ export async function createInventory(data: NewInventory): Promise<Inventory> {
     throw new ConflictError(`Inventory for Product ID '${data.productId}' already exists`);
   }
 
+  resolveInventoryQuantities(
+    { quantity: data.quantity ?? 0, reservedQuantity: data.reservedQuantity ?? 0 },
+    {}
+  );
+
   return repository.create(data);
 }
 
@@ -43,6 +49,8 @@ export async function updateInventory(id: string, data: Partial<NewInventory>): 
   if (!existing) {
     throw new NotFoundError(`Inventory with ID '${id}' not found`);
   }
+
+  resolveInventoryQuantities(existing, data);
 
   return repository.update(id, data) as Promise<Inventory>;
 }
