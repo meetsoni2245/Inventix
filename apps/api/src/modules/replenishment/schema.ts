@@ -8,7 +8,7 @@ export const createReplenishmentSchema = z.object({
         .int('Recommended quantity must be an integer')
         .min(1, 'Recommended quantity must be >= 1'),
     reason: z.string().optional(),
-    status: z.string().min(1, 'Status must not be empty').optional(),
+    status: z.enum(['pending']).optional(),
 });
 
 export const updateReplenishmentSchema = z.object({
@@ -18,7 +18,7 @@ export const updateReplenishmentSchema = z.object({
         .min(1, 'Recommended quantity must be >= 1')
         .optional(),
     reason: z.string().optional(),
-    status: z.string().min(1, 'Status must not be empty').optional(),
+    status: z.enum(['pending']).optional(),
 });
 
 export type CreateReplenishmentInput = z.infer<

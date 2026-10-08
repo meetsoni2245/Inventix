@@ -1,5 +1,5 @@
 // TODO: Auth repository
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db } from '../../db';
 import { users, type NewUser, type User } from '../../db/schema';
 
@@ -9,7 +9,10 @@ export async function findById(id: string): Promise<User | undefined> {
 }
 
 export async function findByEmail(email: string): Promise<User | undefined> {
-  const [user] = await db.select().from(users).where(eq(users.email, email));
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(sql`lower(${users.email}) = ${email.toLowerCase()}`);
   return user;
 }
 

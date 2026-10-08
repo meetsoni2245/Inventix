@@ -6,6 +6,7 @@ export const createForecastSchema = z.object({
     forecastDate: z.string().min(1, 'Forecast date must not be empty'),
     predictedQuantity: z
         .number()
+        .int('Predicted quantity must be an integer')
         .min(0, 'Predicted quantity must be >= 0'),
     modelName: z.string().min(1, 'Model name must not be empty'),
     confidence: z
