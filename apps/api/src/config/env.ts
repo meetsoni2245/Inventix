@@ -18,6 +18,10 @@ const envSchema = z.object({
     .string()
     .min(1, 'JWT_EXPIRES_IN must not be empty')
     .default('8h'),
+  AI_SERVICE_URL: z
+    .string()
+    .url('AI_SERVICE_URL must be a valid URL')
+    .default('http://localhost:8000'),
 });
 
 const _env = envSchema.safeParse(process.env);

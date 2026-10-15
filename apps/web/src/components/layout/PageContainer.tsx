@@ -5,7 +5,7 @@ export interface PageContainerProps {
 }
 
 export function PageContainer({ children }: PageContainerProps) {
-  return <div>{children}</div>;
+  return <div className="page">{children}</div>;
 }
 
 export default PageContainer;

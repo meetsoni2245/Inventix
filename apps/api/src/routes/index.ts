@@ -11,6 +11,7 @@ import usersRouter from '../modules/users/routes';
 import returnsRouter from '../modules/returns/routes';
 import forecastsRouter from '../modules/forecasts/routes';
 import replenishmentRouter from '../modules/replenishment/routes';
+import aiRouter from '../modules/ai/routes';
 
 const router = Router();
 
@@ -25,5 +26,6 @@ router.use('/auth', authRouter);
 router.use('/users', authenticate, usersRouter);
 router.use('/forecasts', authenticate, forecastsRouter);
 router.use('/replenishments', authenticate, replenishmentRouter);
+router.use('/ai', authenticate, aiRouter);
 
 export default router;

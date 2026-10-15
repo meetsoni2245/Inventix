@@ -1,0 +1,211 @@
+"""Demand forecasting schemas.
+
+Strictly adheres to Task 3 requirements:
+- Forecast horizon is configurable (default: 7 days).
+- Forecasts produce future UTC calendar dates.
+- Returns finite, non-negative quantities.
+- Fractional predicted quantities are documented and preserved in predictedQuantityFloat,
+  while predictedQuantity provides rounded non-negative integers for backend/DB compatibility.
+- Missing calendar dates are not silently treated as zero without documented assumptions.
+- Evaluation compares the chosen forecasting method against a last-observation-naive baseline
+  using chronological holdout dates.
+"""
+
+from typing import Any, Literal
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.dataset import PreparedDemandDataset
+
+
+class DailyForecastPoint(BaseModel):
+    """Daily forecast quantity for a single future calendar date."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: str = Field(description="Future UTC calendar date formatted as YYYY-MM-DD")
+    predictedQuantity: int = Field(
+        ge=0,
+        description=(
+            "Non-negative rounded integer predicted quantity, matching downstream "
+            "database and inventory ordering constraints."
+        ),
+    )
+    predictedQuantityFloat: float = Field(
+        ge=0.0,
+        description=(
+            "Exact non-negative fractional predicted quantity, preserving continuous "
+            "statistical rate before integer rounding."
+        ),
+    )
+
+
+class EvaluationMetrics(BaseModel):
+    """Statistical accuracy metrics evaluated on chronological holdout actuals."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mae: float = Field(ge=0.0, description="Mean Absolute Error")
+    rmse: float = Field(ge=0.0, description="Root Mean Squared Error")
+    wape: float | None = Field(
+        default=None,
+        ge=0.0,
+        description=(
+            "Weighted Absolute Percentage Error (sum of abs errors / sum of actuals). "
+            "Null when actual demand in holdout is zero to avoid division by zero."
+        ),
+    )
+    holdoutDays: int = Field(
+        ge=1,
+        description="Number of calendar days in the chronological holdout window.",
+    )
+    evaluatedDateCount: int = Field(
+        ge=0,
+        description="Number of dates evaluated under the specified missing-date policy.",
+    )
+    notes: list[str] = Field(
+        default_factory=list,
+        description="Explanatory notes regarding holdout evaluation and metric behavior.",
+    )
+
+
+class ModelEvaluationComparison(BaseModel):
+    """Comparison between the selected model and the last-observation-naive baseline."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["evaluated", "insufficient_history", "no_holdout_observations"]
+    evaluated: bool = Field(
+        description="True if chronological holdout evaluation was completed; False otherwise."
+    )
+    reason: str | None = Field(
+        default=None,
+        description="Explanation when evaluation cannot be performed; never invents accuracy scores.",
+    )
+    holdoutStartDate: str | None = Field(
+        default=None,
+        description="First UTC calendar date of the chronological holdout period (YYYY-MM-DD).",
+    )
+    holdoutEndDate: str | None = Field(
+        default=None,
+        description="Last UTC calendar date of the chronological holdout period (YYYY-MM-DD).",
+    )
+    modelMetrics: EvaluationMetrics | None = Field(
+        default=None,
+        description="Metrics for the primary model (e.g. moving average).",
+    )
+    baselineMetrics: EvaluationMetrics | None = Field(
+        default=None,
+        description="Metrics for the last-observation-naive baseline.",
+    )
+    betterModel: Literal["moving_average", "last_observation_naive", "tie"] | None = Field(
+        default=None,
+        description="Model with lower MAE on the holdout period.",
+    )
+    maeImprovement: float | None = Field(
+        default=None,
+        description=(
+            "baselineMetrics.mae minus modelMetrics.mae. "
+            "Positive values indicate the selected model outperformed the naive baseline."
+        ),
+    )
+
+
+class ProductForecast(BaseModel):
+    """Per-product demand forecast and chronological evaluation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    productId: str
+    status: Literal["ready", "limited_history", "intermittent_demand", "insufficient_history"]
+    modelName: str = Field(description="Name of the forecasting algorithm used")
+    baselineModelName: str = Field(default="last_observation_naive")
+    forecastHorizonDays: int = Field(
+        ge=1,
+        description="Number of future UTC calendar days forecasted",
+    )
+    windowDays: int = Field(
+        ge=1,
+        description="Lookback window size in calendar days used to calculate average daily sales",
+    )
+    missingDatePolicy: Literal["impute_zero", "exclude"] = Field(
+        description=(
+            "Policy used for missing calendar dates: 'impute_zero' assumes zero sales on "
+            "unrecorded days within history span; 'exclude' averages only active sales days."
+        )
+    )
+    missingDatesCount: int = Field(
+        description="Count of missing calendar dates within the product's historical span."
+    )
+    firstObservedDate: str | None = None
+    lastObservedDate: str | None = None
+    predictions: list[DailyForecastPoint] = Field(
+        default_factory=list,
+        description="Chronological future daily predictions. Empty when history is insufficient.",
+    )
+    evaluation: ModelEvaluationComparison | None = Field(
+        default=None,
+        description="Chronological holdout validation results comparing model against naive baseline.",
+    )
+    notes: list[str] = Field(
+        default_factory=list,
+        description="Domain assumptions, stockout caveats, and limitation disclosures.",
+    )
+
+
+class ForecastRequest(BaseModel):
+    """Request payload for demand forecasting."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    dataset: PreparedDemandDataset | None = Field(
+        default=None,
+        description="Pre-aggregated dataset from Task 2. If omitted, 'sales' must be provided.",
+    )
+    sales: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Raw or cleaned sales records to be prepared via Task 2 dataset preparation.",
+    )
+    forecastHorizonDays: int = Field(
+        default=7,
+        ge=1,
+        le=365,
+        description="Number of future UTC calendar days to forecast. Default is 7 days.",
+    )
+    windowDays: int = Field(
+        default=7,
+        ge=1,
+        le=365,
+        description="Lookback window in days for moving average. Default is 7 days.",
+    )
+    missingDatePolicy: Literal["impute_zero", "exclude"] = Field(
+        default="impute_zero",
+        description="Policy for missing dates: 'impute_zero' (default) or 'exclude'.",
+    )
+    runEvaluation: bool = Field(
+        default=True,
+        description="Whether to perform chronological holdout evaluation against naive baseline.",
+    )
+    evalHorizonDays: int = Field(
+        default=7,
+        ge=1,
+        le=90,
+        description="Holdout window size in calendar days for chronological evaluation.",
+    )
+
+
+class DemandForecastResponse(BaseModel):
+    """Complete multi-product forecast response."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    timezone: Literal["UTC"] = "UTC"
+    dateGrain: Literal["calendar-day"] = "calendar-day"
+    productCount: int
+    forecastHorizonDays: int
+    windowDays: int
+    missingDatePolicy: Literal["impute_zero", "exclude"]
+    forecasts: list[ProductForecast]
+    notes: list[str] = Field(
+        default_factory=list,
+        description="Global assumptions, stockout warnings, and fractional quantity disclosures.",
+    )
