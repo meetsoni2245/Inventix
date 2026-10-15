@@ -9,10 +9,131 @@ interface Product {
 
 type InsightKind = 'forecast' | 'stockout' | 'replenishment';
 
+interface DailyPrediction {
+  date: string;
+  predictedQuantity: number;
+  predictedQuantityFloat: number;
+}
+
+interface EvaluationMetrics {
+  mae: number;
+  rmse: number;
+  wape: number | null;
+  holdoutDays: number;
+  evaluatedDateCount: number;
+  notes?: string[];
+}
+
+interface ModelEvaluation {
+  status: 'evaluated' | 'insufficient_history' | 'no_holdout_observations';
+  evaluated: boolean;
+  reason: string | null;
+  holdoutStartDate: string | null;
+  holdoutEndDate: string | null;
+  modelMetrics: EvaluationMetrics | null;
+  baselineMetrics: EvaluationMetrics | null;
+  betterModel: string | null;
+  maeImprovement: number | null;
+}
+
+interface ProductForecastItem {
+  productId: string;
+  status: 'ready' | 'limited_history' | 'intermittent_demand' | 'insufficient_history';
+  modelName: string;
+  baselineModelName: string;
+  forecastHorizonDays: number;
+  windowDays: number;
+  missingDatePolicy: string;
+  missingDatesCount: number;
+  firstObservedDate: string | null;
+  lastObservedDate: string | null;
+  predictions: DailyPrediction[];
+  evaluation: ModelEvaluation | null;
+  notes: string[];
+}
+
+interface DemandForecastResponse {
+  timezone: string;
+  dateGrain: string;
+  productCount: number;
+  forecastHorizonDays: number;
+  windowDays: number;
+  missingDatePolicy: string;
+  forecasts: ProductForecastItem[];
+  notes?: string[];
+}
+
+interface StockoutPeriod {
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  classification: 'confirmed_stockout' | 'suspected_stockout' | 'unlikely_stockout' | 'unknown';
+  confidence: number;
+  evidence: string[];
+  estimatedUnmetDemand: number | null;
+}
+
+interface ProductStockoutItem {
+  productId: string;
+  analyzedSpanDays: number;
+  totalSalesGapDays: number;
+  confirmedStockoutDays: number;
+  suspectedStockoutDays: number;
+  totalEstimatedUnmetDemand: number;
+  periods: StockoutPeriod[];
+  limitations: string[];
+}
+
+interface StockoutResponse {
+  timezone: string;
+  dateGrain: string;
+  productCount: number;
+  analyzedEventCount: number;
+  products: ProductStockoutItem[];
+  notes?: string[];
+}
+
+interface StockoutAwareForecastItem {
+  productId: string;
+  status: string;
+  baselineDailyRate: number;
+  stockoutAdjustedDailyRate: number;
+  stockoutDaysCensored: number;
+  totalEstimatedUnmetDemand: number;
+  forecastHorizonDays: number;
+  predictions: DailyPrediction[];
+  identifiedStockoutPeriods: StockoutPeriod[];
+  notes: string[];
+}
+
+interface ReplenishmentRecommendationItem {
+  productId: string;
+  urgency: 'critical' | 'reorder_needed' | 'adequate' | 'surplus' | 'insufficient_data';
+  recommendedQuantity: number;
+  estimatedDailyDemand: number;
+  forecastPeriodDemand: number;
+  planningHorizonDays: number;
+  leadTimeDays: number;
+  currentAvailableStock: number | null;
+  reorderLevel: number | null;
+  safetyStock: number;
+  reason: string;
+  stockoutAdjustmentNote: string | null;
+  limitations: string[];
+}
+
+interface ReplenishmentResponse {
+  timezone: string;
+  dateGrain: string;
+  productCount: number;
+  planningHorizonDays: number;
+  forecasts: StockoutAwareForecastItem[];
+  recommendations: ReplenishmentRecommendationItem[];
+  notes?: string[];
+}
+
 function emptyMessage(kind: InsightKind, result: Record<string, unknown> | null): string | null {
-  if (!result) {
-    return null;
-  }
+  if (!result) return null;
   const count = Number(result.productCount ?? 0);
   if (count === 0) {
     return 'No sales history is available for this product, so the AI service returned an empty result.';
@@ -32,6 +153,53 @@ function emptyMessage(kind: InsightKind, result: Record<string, unknown> | null)
   return null;
 }
 
+function formatPredictionDate(dateStr: string): { weekday: string; formattedDate: string } {
+  try {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    if (!y || !m || !d) return { weekday: '', formattedDate: dateStr };
+    const date = new Date(Date.UTC(y, m - 1, d));
+    const weekday = date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
+    const formattedDate = date.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+    return { weekday, formattedDate };
+  } catch {
+    return { weekday: '', formattedDate: dateStr };
+  }
+}
+
+function getUrgencyBadge(urgency: string) {
+  switch (urgency) {
+    case 'critical':
+      return <span className="badge badge-red">Critical Reorder</span>;
+    case 'reorder_needed':
+      return <span className="badge badge-amber">Reorder Needed</span>;
+    case 'adequate':
+      return <span className="badge badge-green">Stock Adequate</span>;
+    case 'surplus':
+      return <span className="badge badge-blue">Stock Surplus</span>;
+    default:
+      return <span className="badge badge-gray">{urgency}</span>;
+  }
+}
+
+function getStatusBadge(status: string) {
+  switch (status) {
+    case 'ready':
+      return <span className="badge badge-green">Ready</span>;
+    case 'limited_history':
+      return <span className="badge badge-amber">Limited History</span>;
+    case 'insufficient_history':
+      return <span className="badge badge-red">Insufficient History</span>;
+    case 'intermittent_demand':
+      return <span className="badge badge-blue">Intermittent</span>;
+    default:
+      return <span className="badge badge-gray">{status}</span>;
+  }
+}
+
 export function InsightsPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [productId, setProductId] = useState('');
@@ -40,6 +208,7 @@ export function InsightsPage() {
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const [activeKind, setActiveKind] = useState<InsightKind | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -71,6 +240,7 @@ export function InsightsPage() {
     setLoading(true);
     setError(null);
     setResult(null);
+    setActiveKind(null);
 
     try {
       const data = await apiFetch<Record<string, unknown>>(`/api/ai/${kind}/${productId}`, {
@@ -78,6 +248,7 @@ export function InsightsPage() {
         body: JSON.stringify({}),
       });
       setResult(data);
+      setActiveKind(kind);
     } catch (err) {
       if (err instanceof ApiError && err.status === 502) {
         setError('AI service is unavailable. Insights cannot be generated until it is running.');
@@ -89,54 +260,572 @@ export function InsightsPage() {
     }
   }
 
-  const empty = emptyMessage(kind, result);
+  const selectedProduct = products.find((p) => p.id === productId);
+  const empty = activeKind && result ? emptyMessage(activeKind, result) : null;
 
   return (
     <div>
-      <div className="card">
+      <div className="card insights-header">
         <h1>AI Insights</h1>
-        <p className="muted">
-          Demand forecasts, stockout analysis, and replenishment suggestions are advisory. They do
-          not change inventory or create purchase orders.
+        <p className="muted" style={{ margin: '0.25rem 0 1rem' }}>
+          Advisory demand forecasting, stockout detection, and replenishment intelligence.
         </p>
-        {loadingProducts ? <p>Loading products…</p> : null}
-        {!loadingProducts && products.length === 0 ? (
+
+        <div className="alert-banner alert-advisory" style={{ marginBottom: '1rem', padding: '0.75rem 1rem' }}>
+          <div>
+            <div className="alert-title" style={{ fontSize: '0.85rem' }}>
+              Advisory Decision Support
+            </div>
+            <div className="alert-body" style={{ fontSize: '0.8rem' }}>
+              All predictions, stockout flags, and replenishment recommendations are purely advisory.
+              They do not mutate inventory counts or auto-generate purchase orders.
+            </div>
+          </div>
+        </div>
+
+        {loadingProducts ? (
+          <p className="muted">Loading catalog products…</p>
+        ) : products.length === 0 ? (
           <p className="muted">No products found. Add a product before requesting insights.</p>
         ) : (
-          <>
-            <label htmlFor="product">Product</label>
-            <select
-              id="product"
-              value={productId}
-              onChange={(event) => setProductId(event.target.value)}
+          <div className="insights-controls">
+            <div className="control-group">
+              <label htmlFor="product">Product</label>
+              <select
+                id="product"
+                value={productId}
+                disabled={loading}
+                onChange={(event) => {
+                  setProductId(event.target.value);
+                  setResult(null);
+                  setActiveKind(null);
+                  setError(null);
+                }}
+              >
+                {products.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {product.name} ({product.sku})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="control-group">
+              <label htmlFor="kind">Insight Type</label>
+              <select
+                id="kind"
+                value={kind}
+                disabled={loading}
+                onChange={(event) => {
+                  setKind(event.target.value as InsightKind);
+                  setResult(null);
+                  setActiveKind(null);
+                  setError(null);
+                }}
+              >
+                <option value="forecast">Demand Forecast</option>
+                <option value="stockout">Stockout Analysis</option>
+                <option value="replenishment">Replenishment Recommendation</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={runInsight}
+              disabled={loading || !productId}
             >
-              {products.map((product) => (
-                <option key={product.id} value={product.id}>
-                  {product.name} ({product.sku})
-                </option>
-              ))}
-            </select>
-            <label htmlFor="kind">Insight</label>
-            <select
-              id="kind"
-              value={kind}
-              onChange={(event) => setKind(event.target.value as InsightKind)}
-            >
-              <option value="forecast">Demand forecast</option>
-              <option value="stockout">Stockout analysis</option>
-              <option value="replenishment">Replenishment recommendation</option>
-            </select>
-            <button type="button" onClick={runInsight} disabled={loading || !productId}>
-              {loading ? 'Analyzing…' : 'Run analysis'}
+              {loading ? (
+                <>
+                  <span className="spinner" />
+                  Analyzing…
+                </>
+              ) : (
+                'Run analysis'
+              )}
             </button>
-          </>
+          </div>
         )}
-        {error ? <p className="error">{error}</p> : null}
+
+        {error ? <p className="error" style={{ marginTop: '0.75rem' }}>{error}</p> : null}
       </div>
+
+      {loading ? (
+        <div className="card empty-state">
+          <span
+            className="spinner"
+            style={{
+              width: '2rem',
+              height: '2rem',
+              borderWidth: '3px',
+              borderTopColor: '#2563eb',
+              borderColor: '#e5e7eb',
+              marginBottom: '1rem',
+            }}
+          />
+          <h3 style={{ margin: '0 0 0.5rem', color: '#111827' }}>Computing Intelligence</h3>
+          <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
+            Querying local ledger snapshots and invoking FastAPI intelligence services for{' '}
+            <strong>{selectedProduct?.name ?? 'selected product'}</strong>…
+          </p>
+        </div>
+      ) : null}
+
+      {!loading && result && empty ? (
+        <div className="card empty-state">
+          <h3 style={{ margin: '0 0 0.5rem', color: '#111827' }}>Insufficient Data Available</h3>
+          <p className="muted" style={{ margin: 0 }}>
+            {empty}
+          </p>
+        </div>
+      ) : null}
+
+      {!loading && result && !empty && activeKind === 'forecast' ? (
+        <ForecastSection data={result as unknown as DemandForecastResponse} product={selectedProduct} />
+      ) : null}
+
+      {!loading && result && !empty && activeKind === 'stockout' ? (
+        <StockoutSection data={result as unknown as StockoutResponse} product={selectedProduct} />
+      ) : null}
+
+      {!loading && result && !empty && activeKind === 'replenishment' ? (
+        <ReplenishmentSection data={result as unknown as ReplenishmentResponse} product={selectedProduct} />
+      ) : null}
+
       {result ? (
+        <div className="card" style={{ marginTop: '1.5rem' }}>
+          <details className="raw-json-details" style={{ marginTop: 0, borderTop: 'none', paddingTop: 0 }}>
+            <summary>Inspect Raw API JSON Response ({activeKind ?? kind})</summary>
+            <pre style={{ marginTop: '0.75rem' }}>{JSON.stringify(result, null, 2)}</pre>
+          </details>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ForecastSection({
+  data,
+  product,
+}: {
+  data: DemandForecastResponse;
+  product?: Product;
+}) {
+  const forecast = data.forecasts?.[0];
+  if (!forecast) return null;
+
+  const predictions = forecast.predictions ?? [];
+  const maxQty = Math.max(...predictions.map((p) => p.predictedQuantity), 1);
+  const totalForecasted = predictions.reduce((sum, p) => sum + p.predictedQuantity, 0);
+  const avgDailyDemand = predictions.length > 0 ? (totalForecasted / predictions.length).toFixed(1) : '0';
+
+  return (
+    <div>
+      <div className="stat-grid">
+        <div className="stat-card highlight">
+          <div className="stat-label">Total Forecast ({forecast.forecastHorizonDays} Days)</div>
+          <div className="stat-value">{totalForecasted} units</div>
+          <div className="stat-subtext">Avg ~{avgDailyDemand} units/day</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Model Selected</div>
+          <div className="stat-value" style={{ fontSize: '1.2rem', textTransform: 'capitalize' }}>
+            {forecast.modelName.replace(/_/g, ' ')}
+          </div>
+          <div className="stat-subtext">Baseline: {forecast.baselineModelName.replace(/_/g, ' ')}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">History Status</div>
+          <div style={{ marginTop: '0.25rem' }}>{getStatusBadge(forecast.status)}</div>
+          <div className="stat-subtext">
+            {forecast.firstObservedDate && forecast.lastObservedDate
+              ? `${forecast.firstObservedDate} to ${forecast.lastObservedDate}`
+              : 'Single observation'}
+          </div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Missing Date Policy</div>
+          <div className="stat-value" style={{ fontSize: '1.2rem' }}>
+            {forecast.missingDatePolicy}
+          </div>
+          <div className="stat-subtext">{forecast.missingDatesCount} missing dates imputed</div>
+        </div>
+      </div>
+
+      {forecast.evaluation && forecast.evaluation.status === 'insufficient_history' ? (
+        <div className="alert-banner alert-warning">
+          <div>
+            <div className="alert-title">Evaluation Caveat: Insufficient Historical Span</div>
+            <div className="alert-body">
+              {forecast.evaluation.reason ??
+                'Historical span is shorter than the minimum required holdout window (14 days = 7 training + 7 holdout). Accuracy scores (MAE/RMSE/WAPE) are strictly withheld rather than fabricated.'}
+            </div>
+          </div>
+        </div>
+      ) : forecast.evaluation?.evaluated ? (
+        <div className="alert-banner alert-info">
+          <div>
+            <div className="alert-title">Holdout Evaluation Metrics</div>
+            <div className="alert-body">
+              MAE: {forecast.evaluation.modelMetrics?.mae?.toFixed(2) ?? 'N/A'} | RMSE:{' '}
+              {forecast.evaluation.modelMetrics?.rmse?.toFixed(2) ?? 'N/A'} | Outperformed Baseline:{' '}
+              {forecast.evaluation.betterModel ?? 'tie'}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="chart-card">
+        <div className="chart-header">
+          <div>
+            <div className="chart-title">7-Day Projected Daily Demand</div>
+            <div className="stat-subtext">
+              Product: {product?.name ?? forecast.productId} ({product?.sku ?? ''})
+            </div>
+          </div>
+          <span className="badge badge-blue">Timezone: {data.timezone}</span>
+        </div>
+
+        {predictions.length === 0 ? (
+          <p className="muted">No daily prediction points returned for this product.</p>
+        ) : (
+          <div className="chart-bars-wrap">
+            {predictions.map((p) => {
+              const { weekday, formattedDate } = formatPredictionDate(p.date);
+              const heightPercent = Math.max((p.predictedQuantity / maxQty) * 100, 8);
+              return (
+                <div key={p.date} className="chart-column">
+                  <div className="chart-bar-val">{p.predictedQuantity}</div>
+                  <div
+                    className="chart-bar"
+                    style={{ height: `${heightPercent}%` }}
+                    title={`Date: ${p.date}\nPredicted: ${p.predictedQuantity} units\nExact float: ${p.predictedQuantityFloat}`}
+                  />
+                  <div className="chart-date-label">{formattedDate}</div>
+                  <div className="chart-weekday-label">{weekday}</div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {predictions.length > 0 ? (
+        <div className="table-responsive">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Forecast Date</th>
+                <th>Day of Week</th>
+                <th>Estimated Demand (Units)</th>
+                <th>Continuous Statistical Rate (Float)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {predictions.map((p) => {
+                const { weekday, formattedDate } = formatPredictionDate(p.date);
+                return (
+                  <tr key={p.date}>
+                    <td>
+                      <strong>{p.date}</strong> ({formattedDate})
+                    </td>
+                    <td>{weekday}</td>
+                    <td>
+                      <strong>{p.predictedQuantity} units</strong>
+                    </td>
+                    <td className="muted">{p.predictedQuantityFloat.toFixed(4)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {forecast.notes && forecast.notes.length > 0 ? (
+        <div className="notes-card">
+          <h4>Methodology & Stockout Disclosures</h4>
+          <ul className="notes-list">
+            {forecast.notes.map((note, index) => (
+              <li key={index}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function StockoutSection({
+  data,
+  product,
+}: {
+  data: StockoutResponse;
+  product?: Product;
+}) {
+  const analysis = data.products?.[0];
+  if (!analysis) return null;
+
+  const isHealthy = analysis.confirmedStockoutDays === 0 && analysis.suspectedStockoutDays === 0;
+
+  return (
+    <div>
+      <div className="stat-grid">
+        <div className={`stat-card ${isHealthy ? 'highlight' : ''}`}>
+          <div className="stat-label">Stockout Status</div>
+          <div style={{ marginTop: '0.25rem' }}>
+            {isHealthy ? (
+              <span className="badge badge-green">Healthy (No Stockouts)</span>
+            ) : analysis.confirmedStockoutDays > 0 ? (
+              <span className="badge badge-red">{analysis.confirmedStockoutDays}d Confirmed Out</span>
+            ) : (
+              <span className="badge badge-amber">{analysis.suspectedStockoutDays}d Suspected Out</span>
+            )}
+          </div>
+          <div className="stat-subtext">Product: {product?.sku ?? analysis.productId}</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Analyzed Span</div>
+          <div className="stat-value">{analysis.analyzedSpanDays} Days</div>
+          <div className="stat-subtext">{data.analyzedEventCount} ledger events analyzed</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Sales Gap Days</div>
+          <div className="stat-value">{analysis.totalSalesGapDays} Days</div>
+          <div className="stat-subtext">Days with zero recorded sales</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Estimated Unmet Demand</div>
+          <div className="stat-value">{analysis.totalEstimatedUnmetDemand} units</div>
+          <div className="stat-subtext">Lost sales during stockouts</div>
+        </div>
+      </div>
+
+      {isHealthy ? (
+        <div className="alert-banner alert-success">
+          <div>
+            <div className="alert-title">No Stockout Periods Detected</div>
+            <div className="alert-body">
+              Across the {analysis.analyzedSpanDays}-day ledger history, no confirmed or suspected
+              inventory exhaustion periods were detected for {product?.name ?? 'this product'}.
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="alert-banner alert-warning">
+          <div>
+            <div className="alert-title">Detected Stockout Periods</div>
+            <div className="alert-body">
+              {analysis.confirmedStockoutDays + analysis.suspectedStockoutDays} days exhibited inventory
+              exhaustion. Baseline demand rates have been adjusted accordingly.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {analysis.periods && analysis.periods.length > 0 ? (
         <div className="card">
-          {empty ? <p className="muted">{empty}</p> : null}
-          <pre>{JSON.stringify(result, null, 2)}</pre>
+          <h3 style={{ margin: '0 0 1rem', fontSize: '1.05rem' }}>Identified Stockout Periods</h3>
+          <div className="table-responsive">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Period (Start - End)</th>
+                  <th>Duration</th>
+                  <th>Classification</th>
+                  <th>Confidence</th>
+                  <th>Estimated Unmet Demand</th>
+                  <th>Evidence Corroboration</th>
+                </tr>
+              </thead>
+              <tbody>
+                {analysis.periods.map((period, index) => (
+                  <tr key={index}>
+                    <td>
+                      <strong>{period.startDate}</strong> to <strong>{period.endDate}</strong>
+                    </td>
+                    <td>{period.durationDays} day(s)</td>
+                    <td>
+                      <span
+                        className={`badge ${
+                          period.classification === 'confirmed_stockout'
+                            ? 'badge-red'
+                            : period.classification === 'suspected_stockout'
+                            ? 'badge-amber'
+                            : 'badge-gray'
+                        }`}
+                      >
+                        {period.classification.replace(/_/g, ' ')}
+                      </span>
+                    </td>
+                    <td>{(period.confidence * 100).toFixed(0)}%</td>
+                    <td>
+                      {period.estimatedUnmetDemand != null
+                        ? `${period.estimatedUnmetDemand.toFixed(1)} units`
+                        : 'N/A'}
+                    </td>
+                    <td style={{ fontSize: '0.8rem' }}>
+                      {period.evidence && period.evidence.length > 0
+                        ? period.evidence.join('; ')
+                        : 'No additional physical logs'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
+      {data.notes && data.notes.length > 0 ? (
+        <div className="notes-card">
+          <h4>Ledger Reconstruction & Architectural Disclosures</h4>
+          <ul className="notes-list">
+            {data.notes.map((note, index) => (
+              <li key={index}>{note}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ReplenishmentSection({
+  data,
+  product,
+}: {
+  data: ReplenishmentResponse;
+  product?: Product;
+}) {
+  const rec = data.recommendations?.[0];
+  const forecast = data.forecasts?.[0];
+  if (!rec) return null;
+
+  const isReorderUrgent = rec.urgency === 'critical' || rec.urgency === 'reorder_needed';
+
+  return (
+    <div>
+      <div
+        className={`alert-banner ${isReorderUrgent ? 'alert-warning' : 'alert-success'}`}
+        style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}
+      >
+        <div>
+          <div className="alert-title" style={{ fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <span>Replenishment Status:</span>
+            {getUrgencyBadge(rec.urgency)}
+          </div>
+          <div className="alert-body" style={{ marginTop: '0.25rem' }}>
+            {rec.reason}
+          </div>
+        </div>
+        <div style={{ textAlign: 'right', minWidth: '160px' }}>
+          <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', fontWeight: 600, color: '#6b7280' }}>
+            Suggested Order
+          </div>
+          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: isReorderUrgent ? '#b45309' : '#15803d' }}>
+            {rec.recommendedQuantity} units
+          </div>
+        </div>
+      </div>
+
+      <div className="stat-grid">
+        <div className="stat-card highlight">
+          <div className="stat-label">Available On-Hand Stock</div>
+          <div className="stat-value">
+            {rec.currentAvailableStock != null ? `${rec.currentAvailableStock} units` : 'Not provided'}
+          </div>
+          <div className="stat-subtext">Net inventory (quantity minus reserved)</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Reorder Level Threshold</div>
+          <div className="stat-value">
+            {rec.reorderLevel != null ? `${rec.reorderLevel} units` : 'N/A'}
+          </div>
+          <div className="stat-subtext">Configured catalog reorder point</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Safety Stock Buffer</div>
+          <div className="stat-value">{rec.safetyStock} units</div>
+          <div className="stat-subtext">Covers demand variability buffer</div>
+        </div>
+        <div className="stat-card">
+          <div className="stat-label">Estimated Daily Demand</div>
+          <div className="stat-value">{rec.estimatedDailyDemand.toFixed(1)} /day</div>
+          <div className="stat-subtext">Stockout-adjusted customer velocity</div>
+        </div>
+      </div>
+
+      <div className="card">
+        <h3 style={{ margin: '0 0 1rem', fontSize: '1.05rem' }}>Planning Parameters & Horizon</h3>
+        <div className="table-responsive">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Product SKU</th>
+                <th>Planning Horizon</th>
+                <th>Supplier Lead Time</th>
+                <th>Horizon Gross Demand</th>
+                <th>Stockout Adjustment</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <strong>{product?.sku ?? rec.productId}</strong>
+                  <br />
+                  <span className="muted">{product?.name ?? ''}</span>
+                </td>
+                <td>{rec.planningHorizonDays} Days</td>
+                <td>{rec.leadTimeDays} Days</td>
+                <td>{rec.forecastPeriodDemand.toFixed(1)} units</td>
+                <td>
+                  {rec.stockoutAdjustmentNote ?? (
+                    <span className="muted">No stockout censoring needed</span>
+                  )}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {forecast ? (
+        <div className="card">
+          <h3 style={{ margin: '0 0 0.5rem', fontSize: '1.05rem' }}>Stockout-Aware Demand Baseline</h3>
+          <p className="muted" style={{ margin: '0 0 1rem', fontSize: '0.85rem' }}>
+            Historical sales were examined to prevent artificially underestimating customer demand due
+            to stock exhaustion.
+          </p>
+          <div className="stat-grid" style={{ marginBottom: 0 }}>
+            <div className="stat-card">
+              <div className="stat-label">Observed Baseline Rate</div>
+              <div className="stat-value">{forecast.baselineDailyRate.toFixed(1)} /day</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">Stockout-Adjusted Rate</div>
+              <div className="stat-value">{forecast.stockoutAdjustedDailyRate.toFixed(1)} /day</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">Stockout Days Censored</div>
+              <div className="stat-value">{forecast.stockoutDaysCensored} Days</div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-label">Unmet Demand Estimated</div>
+              <div className="stat-value">{forecast.totalEstimatedUnmetDemand} units</div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {data.notes && data.notes.length > 0 ? (
+        <div className="notes-card">
+          <h4>Advisory Policies & Planning Notices</h4>
+          <ul className="notes-list">
+            {data.notes.map((note, index) => (
+              <li key={index}>{note}</li>
+            ))}
+          </ul>
         </div>
       ) : null}
     </div>
