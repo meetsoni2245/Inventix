@@ -112,7 +112,12 @@ def dataframe_to_records(df: pd.DataFrame) -> list[dict[str, Any]]:
 def _drop_unusable_rows(df: pd.DataFrame) -> pd.DataFrame:
     product_id = df["productId"].map(_normalize_required_string)
     quantity = df["quantity"].map(_normalize_quantity)
-    sold_at = pd.to_datetime(df["soldAt"], errors="coerce", format="mixed")
+    sold_at = pd.to_datetime(
+        df["soldAt"],
+        errors="coerce",
+        format="mixed",
+        utc=True,
+    )
 
     usable = product_id.notna() & quantity.notna() & sold_at.notna()
     cleaned = df.loc[usable].copy()
