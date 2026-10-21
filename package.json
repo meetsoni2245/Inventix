@@ -10,11 +10,13 @@
   "scripts": {
     "dev:web": "npm run dev --workspace=apps/web",
     "dev:api": "npm run dev --workspace=apps/api",
-    "build": "npm run build --workspaces"
+    "build": "npm run build --workspaces",
+    "db:seed": "npm run db:seed --workspace=apps/api"
   },
   "devDependencies": {
     "@types/node": "^26.5.1",
     "ts-node-dev": "^2.0.0",
     "typescript": "^7.0.2"
   }
+
 }

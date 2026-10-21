@@ -10,7 +10,9 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
     "db:migrate": "tsx scripts/migrate.ts",
-    "test": "tsx --test src/utils/ai-client.test.ts src/modules/ai/payloads.test.ts"
+    "db:seed": "tsx scripts/seed.ts",
+    "test": "set \"NODE_ENV=test\" && set \"DATABASE_URL=database/test-integration.db\" && tsx --test src/utils/integration-test-db-cleanup.test.ts src/utils/ai-client.test.ts src/modules/ai/payloads.test.ts src/utils/errors.test.ts src/utils/test-db-guard.test.ts",
+    "test:integration": "set \"NODE_ENV=test\" && set \"DATABASE_URL=database/test-integration.db\" && tsx --test src/utils/errors.integration.test.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -33,6 +35,7 @@
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.1.8",
     "prettier": "^3.9.8",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "typescript-eslint": "^8.71.2"
   }
 }

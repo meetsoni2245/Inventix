@@ -4,10 +4,12 @@ import { z } from 'zod';
 // Load environment variables from .env file into process.env if present
 dotenv.config();
 
+export const DEFAULT_DATABASE_URL = '../../database/inventix.db';
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().default(3000),
-  DATABASE_URL: z.string().default('../../database/inventix.db'),
+  DATABASE_URL: z.string().default(DEFAULT_DATABASE_URL),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   JWT_SECRET: z
@@ -23,6 +25,7 @@ const envSchema = z.object({
     .url('AI_SERVICE_URL must be a valid URL')
     .default('http://localhost:8000'),
 });
+
 
 const _env = envSchema.safeParse(process.env);
 

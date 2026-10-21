@@ -30,21 +30,31 @@ export async function getReturnsByProductId(productId: string): Promise<Return[]
 }
 
 export async function createReturn(data: NewReturn): Promise<Return> {
-  const product = db.select().from(products).where(eq(products.id, data.productId)).get();
+  let createdReturn: Return | undefined;
 
-  if (!product) {
-    throw new NotFoundError(`Product with ID '${data.productId}' not found`);
-  }
+  const transaction = sqlite.transaction(() => {
+    const product = db.select().from(products).where(eq(products.id, data.productId)).get();
 
-  const stock = db.select().from(inventory).where(eq(inventory.productId, data.productId)).get();
+    if (!product) {
+      throw new NotFoundError(`Product with ID '${data.productId}' not found`);
+    }
 
-  if (!stock) {
-    throw new NotFoundError(`Inventory for product '${data.productId}' not found`);
-  }
+    const stock = db.select().from(inventory).where(eq(inventory.productId, data.productId)).get();
 
-  const returnRecord = await repository.create(data);
+    if (!stock) {
+      throw new NotFoundError(`Inventory for product '${data.productId}' not found`);
+    }
 
-  return returnRecord;
+    createdReturn = db.insert(returns).values(data).returning().get();
+
+    if (!createdReturn) {
+      throw new ConflictError('Return could not be created');
+    }
+  });
+
+  transaction();
+
+  return createdReturn!;
 }
 
 export async function updateReturn(id: string, data: Partial<NewReturn>): Promise<Return> {
@@ -127,7 +137,7 @@ export async function updateReturn(id: string, data: Partial<NewReturn>): Promis
         throw new ConflictError('Stock event could not be created');
       }
 
-      const { quantity, ...updateFields } = data;
+      const { quantity: _quantity, ...updateFields } = data;
 
       updatedReturn = db
         .update(returns)

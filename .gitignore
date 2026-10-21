@@ -7,3 +7,10 @@ __pycache__/
 *.pyc
 .venv/
 database/inventix.db
+database/*.db-journal
+database/*.db-wal
+database/*.db-shm
+database/*.pre-seed-backup.db
+database/test-*.db
+products-diff.txt
+review-diff.txt
