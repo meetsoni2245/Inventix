@@ -10,11 +10,14 @@
   "scripts": {
     "dev:web": "npm run dev --workspace=apps/web",
     "dev:api": "npm run dev --workspace=apps/api",
+    "dev:ai": "cd apps/ai-service && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",
+    "dev:all": "concurrently -k -n WEB,API,AI \"npm:dev:web\" \"npm:dev:api\" \"npm:dev:ai\"",
     "build": "npm run build --workspaces",
     "db:seed": "npm run db:seed --workspace=apps/api"
   },
   "devDependencies": {
     "@types/node": "^26.5.1",
+    "concurrently": "^10.0.6",
     "ts-node-dev": "^2.0.0",
     "typescript": "^7.0.2"
   }
