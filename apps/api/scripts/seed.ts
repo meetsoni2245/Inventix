@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
-import dotenv from 'dotenv';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
@@ -14,19 +13,21 @@ import {
   stockEvents,
   suppliers,
 } from '../src/db/schema';
+import {
+  API_ROOT,
+  REPO_ROOT,
+  resolveOptionalDatabasePath,
+} from '../src/config/database-path';
+import { loadEnvironmentFiles } from '../src/config/env-loader';
 import { DEFAULT_DATABASE_PATH, TEST_DB_PATH } from '../src/utils/test-db-guard';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const apiRoot = path.resolve(__dirname, '..');
-export const repoRoot = path.resolve(apiRoot, '../..');
+loadEnvironmentFiles();
 
-dotenv.config({ path: path.join(apiRoot, '.env') });
+export const apiRoot = API_ROOT;
+export const repoRoot = REPO_ROOT;
 
 function getConfiguredDatabasePath(): string | undefined {
-  const configuredDatabaseUrl = process.env.DATABASE_URL ?? '';
-  return configuredDatabaseUrl.trim()
-    ? path.resolve(repoRoot, configuredDatabaseUrl.trim())
-    : undefined;
+  return resolveOptionalDatabasePath(process.env.DATABASE_URL);
 }
 
 const DEMO_PREFIX = 'inventix-demo';

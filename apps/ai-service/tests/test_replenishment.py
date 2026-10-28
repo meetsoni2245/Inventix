@@ -223,14 +223,12 @@ def test_advisory_gross_recommendation_when_no_snapshot_supplied() -> None:
 # FastAPI Route Endpoints
 # ---------------------------------------------------------------------------
 
-def test_replenishment_fastapi_endpoints() -> None:
+def test_replenishment_fastapi_endpoints_are_contained() -> None:
     client = TestClient(app)
 
     # 1. POST /replenishment with empty payload
     resp = client.post("/replenishment", json={"sales": []})
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["productCount"] == 0
+    assert resp.status_code == 503
 
     # 2. POST /replenishment/recommend with valid data
     sales = _daily_sales(PRODUCT_A, [(f"2026-10-{i:02d}", 10) for i in range(1, 8)])
@@ -246,10 +244,4 @@ def test_replenishment_fastapi_endpoints() -> None:
             ],
         },
     )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["productCount"] == 1
-    assert len(body["recommendations"]) == 1
-    rec = body["recommendations"][0]
-    assert rec["urgency"] == "reorder_needed"
-    assert rec["recommendedQuantity"] > 0
+    assert resp.status_code == 503

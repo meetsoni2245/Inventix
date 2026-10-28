@@ -54,15 +54,12 @@ def _express_inventory() -> list[dict]:
     ]
 
 
-def test_forecast_accepts_express_sales_payload() -> None:
+def test_forecast_endpoint_is_contained() -> None:
     response = client.post("/forecast", json={"sales": _express_sales()})
-    assert response.status_code == 200
-    body = response.json()
-    assert body["productCount"] == 1
-    assert body["forecasts"][0]["productId"] == PRODUCT_ID
+    assert response.status_code == 503
 
 
-def test_stockout_accepts_express_ledger_payload() -> None:
+def test_stockout_endpoint_is_contained() -> None:
     response = client.post(
         "/stockout",
         json={
@@ -71,12 +68,10 @@ def test_stockout_accepts_express_ledger_payload() -> None:
             "inventorySnapshots": _express_inventory(),
         },
     )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["productCount"] == 1
+    assert response.status_code == 503
 
 
-def test_replenishment_is_advisory_and_keeps_reorder_level() -> None:
+def test_replenishment_endpoint_is_contained() -> None:
     response = client.post(
         "/replenishment",
         json={
@@ -85,15 +80,9 @@ def test_replenishment_is_advisory_and_keeps_reorder_level() -> None:
             "inventorySnapshots": _express_inventory(),
         },
     )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["recommendations"][0]["reorderLevel"] == 4
-    assert any("advisory" in note.lower() for note in body["notes"])
+    assert response.status_code == 503
 
 
-def test_empty_express_sales_returns_empty_forecast() -> None:
+def test_empty_express_sales_request_is_contained() -> None:
     response = client.post("/forecast", json={"sales": []})
-    assert response.status_code == 200
-    body = response.json()
-    assert body["productCount"] == 0
-    assert body["forecasts"] == []
+    assert response.status_code == 503

@@ -1,24 +1,12 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { DEFAULT_DATABASE_URL } from '../config/env';
-
-// ---------------------------------------------------------------------------
-// Explicit base directory: the repository root, derived from this file's
-// location (<repo>/apps/api/src/utils/test-db-guard.ts). Path resolution
-// never depends on the shell's current working directory.
-//   __dirname = <repo>/apps/api/src/utils or <repo>/apps/api/dist/utils
-//   API_ROOT = <repo>/apps/api in either layout
-//   REPO_ROOT = <repo>
-// ---------------------------------------------------------------------------
-const API_ROOT = path.resolve(__dirname, '..', '..');
-const REPO_ROOT = path.resolve(API_ROOT, '..', '..');
+import { DEFAULT_DATABASE_PATH, REPO_ROOT } from '../config/database-path';
 
 // The only database integration tests are allowed to touch, resolved against
 // the repository root (not process.cwd()).
 export const TEST_DB_FILENAME = 'test-integration.db';
 export const TEST_DB_DIR = path.resolve(REPO_ROOT, 'database');
 export const TEST_DB_PATH = path.resolve(TEST_DB_DIR, TEST_DB_FILENAME);
-export const DEFAULT_DATABASE_PATH = path.resolve(API_ROOT, DEFAULT_DATABASE_URL);
 
 type FileIdentity = { dev: bigint; ino: bigint };
 type FileIdentityReader = (filePath: string) => FileIdentity;

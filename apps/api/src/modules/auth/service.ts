@@ -1,4 +1,5 @@
 // TODO: Auth service
+import type { db } from '../../db';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { NewUser, User } from '../../db/schema';
@@ -6,12 +7,15 @@ import { env } from '../../config/env';
 import { ConflictError, NotFoundError } from '../../utils/errors';
 import * as repository from './repository';
 
+type DbInstance = typeof db;
+
 export async function registerUser(
   name: string,
   email: string,
-  password: string
+  password: string,
+  database?: DbInstance
 ): Promise<Omit<User, 'passwordHash'>> {
-  const existing = await repository.findByEmail(email);
+  const existing = await repository.findByEmail(email, database);
 
   if (existing) {
     throw new ConflictError('A user with this email already exists');
@@ -19,12 +23,16 @@ export async function registerUser(
 
   const passwordHash = await bcrypt.hash(password, 12);
 
-  const user = await repository.create({
-    name,
-    email,
-    passwordHash,
-    role: 'staff',
-  } satisfies NewUser);
+  const user = await repository.create(
+    {
+      name,
+      email,
+      passwordHash,
+      role: 'user',
+      isActive: 0,
+    } satisfies NewUser,
+    database
+  );
 
   const { passwordHash: _, ...safeUser } = user;
   return safeUser;
@@ -32,11 +40,12 @@ export async function registerUser(
 
 export async function loginUser(
   email: string,
-  password: string
-): Promise<{ token: string; user: Omit<User, 'passwordHash'> }> {
-  const user = await repository.findByEmail(email);
+  password: string,
+  database?: DbInstance
+): Promise<{ token: string; user: Omit<User, 'passwordHash' | 'isActive'> }> {
+  const user = await repository.findByEmail(email, database);
 
-  if (!user) {
+  if (!user || user.isActive !== 1) {
     throw new NotFoundError('Invalid email or password');
   }
 
@@ -56,7 +65,7 @@ export async function loginUser(
     { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
   );
 
-  const { passwordHash: _, ...safeUser } = user;
+  const { passwordHash: _, isActive: __, ...safeUser } = user;
 
   return {
     token,

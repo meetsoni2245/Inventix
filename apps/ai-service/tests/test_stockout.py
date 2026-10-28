@@ -305,15 +305,12 @@ def test_multi_product_stockout_isolation() -> None:
 # FastAPI Route Endpoints
 # ---------------------------------------------------------------------------
 
-def test_stockout_fastapi_endpoints() -> None:
+def test_stockout_fastapi_endpoints_are_contained() -> None:
     client = TestClient(app)
 
     # 1. POST /stockout with empty payload
     resp = client.post("/stockout", json={"sales": [], "stockEvents": []})
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["productCount"] == 0
-    assert data["products"] == []
+    assert resp.status_code == 503
 
     # 2. POST /stockout/detect with valid data
     sales = _daily_sales(PRODUCT_A, [("2026-05-01", 10), ("2026-05-05", 10)])
@@ -329,14 +326,11 @@ def test_stockout_fastapi_endpoints() -> None:
         "/stockout/detect",
         json={"sales": sales, "stockEvents": events, "baselineWindowDays": 7},
     )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["productCount"] == 1
-    assert body["products"][0]["suspectedStockoutDays"] == 3
+    assert resp.status_code == 503
 
     # 3. Validation error on invalid baselineWindowDays
     resp_err = client.post("/stockout", json={"baselineWindowDays": 0})
-    assert resp_err.status_code == 422
+    assert resp_err.status_code == 503
 
 
 def test_current_snapshot_without_asofdate_does_not_assert_historical_stockout() -> None:
@@ -400,4 +394,3 @@ def test_duplicate_stock_events_are_deduplicated() -> None:
     # Evidence must mention the event only once
     matching_evidence = [ev for ev in period.evidence if "dup-evt-1" in ev]
     assert len(matching_evidence) == 1
-

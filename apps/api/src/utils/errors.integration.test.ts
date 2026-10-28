@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
 import { ConflictError, NotFoundError } from './errors';
 import * as schema from '../db/schema';
+import { db, sqlite } from '../db';
 
-let db: ReturnType<typeof import('../db')>['db'];
-let sqlite: ReturnType<typeof import('../db')>['sqlite'];
+
 let productService: typeof import('../modules/products/service');
 let returnService: typeof import('../modules/returns/service');
 
@@ -43,8 +43,7 @@ before(async () => {
     import('../modules/returns/service'),
   ]);
 
-  sqlite = dbModule.sqlite;
-  db = dbModule.db;
+
   productService = productModule;
   returnService = returnModule;
 

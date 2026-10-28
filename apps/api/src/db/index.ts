@@ -3,25 +3,11 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 import * as schema from './schema';
-import {
-  DEFAULT_DATABASE_PATH,
-  getTestDbPath,
-} from '../utils/test-db-guard';
+import { resolveDatabasePath } from '../config/database-path';
+import { loadEnvironmentFiles } from '../config/env-loader';
+import { getTestDbPath } from '../utils/test-db-guard';
 
-// Explicitly established base directories, derived from this file's location
-// (<repo>/apps/api/src/db/index.ts), so path resolution never depends on the
-// shell's current working directory.
-//
-// API_ROOT  = <repo>/apps/api in both source (<api>/src/db) and compiled
-//             (<api>/dist/db) execution.
-// REPO_ROOT = <repo>
-const API_ROOT = path.resolve(__dirname, '..', '..');
-const REPO_ROOT = path.resolve(API_ROOT, '..', '..');
-
-function resolveDatabasePath(url: string): string {
-  const trimmed = url.trim();
-  return path.isAbsolute(trimmed) ? trimmed : path.resolve(REPO_ROOT, trimmed);
-}
+loadEnvironmentFiles();
 
 // Determine database path with safety checks
 let dbPath: string;
@@ -37,7 +23,7 @@ if (process.env.NODE_ENV === 'test') {
 } else {
   // Default development database. Keep the existing repository-level path
   // independent of the shell cwd and consistent with the guard and seeder.
-  dbPath = DEFAULT_DATABASE_PATH;
+  dbPath = resolveDatabasePath();
 }
 
 const dbDir = path.dirname(dbPath);

@@ -1,5 +1,13 @@
 import { sql } from 'drizzle-orm';
-import { integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import {
+  check,
+  index,
+  integer,
+  real,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: text('id')
@@ -9,6 +17,7 @@ export const users = sqliteTable('users', {
   email: text('email').notNull().unique(),
   passwordHash: text('password_hash').notNull(),
   role: text('role').notNull().default('user'),
+  isActive: integer('is_active').notNull().default(0),
   createdAt: text('created_at')
     .notNull()
     .default(sql`(CURRENT_TIMESTAMP)`),
@@ -20,23 +29,156 @@ export const users = sqliteTable('users', {
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
-export const products = sqliteTable('products', {
-  id: text('id')
-    .primaryKey()
-    .$defaultFn(() => crypto.randomUUID()),
-  name: text('name').notNull(),
-  sku: text('sku').notNull().unique(),
-  description: text('description'),
-  category: text('category'),
-  barcode: text('barcode').unique(),
-  unitPriceInCents: integer('unit_price_in_cents').notNull(),
-  createdAt: text('created_at')
-    .notNull()
-    .default(sql`(CURRENT_TIMESTAMP)`),
-  updatedAt: text('updated_at')
-    .notNull()
-    .default(sql`(CURRENT_TIMESTAMP)`),
-});
+export const ORGANIZATION_STATUSES = ['active', 'suspended'] as const;
+export type OrganizationStatus = (typeof ORGANIZATION_STATUSES)[number];
+
+export const organizations = sqliteTable(
+  'organizations',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    name: text('name').notNull(),
+    status: text('status').$type<OrganizationStatus>().notNull().default('active'),
+    createdAt: text('created_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+    updatedAt: text('updated_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (table) => [check('organizations_status_check', sql`${table.status} IN ('active', 'suspended')`)]
+);
+
+export type Organization = typeof organizations.$inferSelect;
+export type NewOrganization = typeof organizations.$inferInsert;
+
+export const ORGANIZATION_MEMBERSHIP_ROLES = ['Owner', 'Manager', 'Staff'] as const;
+export type OrganizationMembershipRole = (typeof ORGANIZATION_MEMBERSHIP_ROLES)[number];
+export const ORGANIZATION_MEMBERSHIP_STATUSES = ['active', 'removed'] as const;
+export type OrganizationMembershipStatus = (typeof ORGANIZATION_MEMBERSHIP_STATUSES)[number];
+
+export const organizationMemberships = sqliteTable(
+  'organization_memberships',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    role: text('role').$type<OrganizationMembershipRole>().notNull(),
+    status: text('status').$type<OrganizationMembershipStatus>().notNull().default('active'),
+    createdAt: text('created_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+    updatedAt: text('updated_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+    endedAt: text('ended_at'),
+  },
+  (table) => [
+    check(
+      'organization_memberships_role_check',
+      sql`${table.role} IN ('Owner', 'Manager', 'Staff')`
+    ),
+    check(
+      'organization_memberships_status_check',
+      sql`(${table.status} = 'active' AND ${table.endedAt} IS NULL) OR (${table.status} = 'removed' AND ${table.endedAt} IS NOT NULL)`
+    ),
+    uniqueIndex('organization_memberships_active_unique')
+      .on(table.organizationId, table.userId)
+      .where(sql`${table.status} = 'active'`),
+    index('organization_memberships_user_status_idx').on(table.userId, table.status),
+  ]
+);
+
+export type OrganizationMembership = typeof organizationMemberships.$inferSelect;
+export type NewOrganizationMembership = typeof organizationMemberships.$inferInsert;
+
+export const LOCATION_KINDS = ['branch', 'warehouse'] as const;
+export type LocationKind = (typeof LOCATION_KINDS)[number];
+
+export const locations = sqliteTable(
+  'locations',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    name: text('name').notNull(),
+    kind: text('kind').$type<LocationKind>().notNull(),
+    createdAt: text('created_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+    updatedAt: text('updated_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (table) => [
+    check('locations_kind_check', sql`${table.kind} IN ('branch', 'warehouse')`),
+    index('locations_organization_id_idx').on(table.organizationId),
+  ]
+);
+
+export type Location = typeof locations.$inferSelect;
+export type NewLocation = typeof locations.$inferInsert;
+
+export const organizationAuditEvents = sqliteTable(
+  'organization_audit_events',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text('organization_id')
+      .notNull()
+      .references(() => organizations.id),
+    actorUserId: text('actor_user_id')
+      .notNull()
+      .references(() => users.id),
+    targetMembershipId: text('target_membership_id').references(() => organizationMemberships.id),
+    action: text('action').notNull(),
+    outcome: text('outcome').notNull(),
+    reason: text('reason'),
+    createdAt: text('created_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (table) => [
+    index('organization_audit_events_org_created_idx').on(table.organizationId, table.createdAt),
+  ]
+);
+
+export type OrganizationAuditEvent = typeof organizationAuditEvents.$inferSelect;
+export type NewOrganizationAuditEvent = typeof organizationAuditEvents.$inferInsert;
+
+export const products = sqliteTable(
+  'products',
+  {
+    id: text('id')
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text('organization_id').references(() => organizations.id),
+    name: text('name').notNull(),
+    sku: text('sku').notNull().unique(),
+    description: text('description'),
+    category: text('category'),
+    barcode: text('barcode').unique(),
+    unitPriceInCents: integer('unit_price_in_cents').notNull(),
+    createdAt: text('created_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+    updatedAt: text('updated_at')
+      .notNull()
+      .default(sql`(CURRENT_TIMESTAMP)`),
+  },
+  (table) => [index('products_organization_id_idx').on(table.organizationId)]
+);
 
 export type Product = typeof products.$inferSelect;
 export type NewProduct = typeof products.$inferInsert;
