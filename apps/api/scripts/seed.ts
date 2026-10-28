@@ -19,7 +19,10 @@ import {
   resolveOptionalDatabasePath,
 } from '../src/config/database-path';
 import { loadEnvironmentFiles } from '../src/config/env-loader';
-import { DEFAULT_DATABASE_PATH, TEST_DB_PATH } from '../src/utils/test-db-guard';
+
+import { DEFAULT_DATABASE_PATH } from '../src/config/database-path';
+import { TEST_DB_PATH } from '../src/utils/test-db-guard';
+
 
 loadEnvironmentFiles();
 

@@ -14,3 +14,8 @@ database/*.pre-seed-backup.db
 database/test-*.db
 products-diff.txt
 review-diff.txt
+
+# Local SQLite databases and backups
+database/*.db
+apps/api/database/*.db
+apps/database/*.db
