@@ -146,7 +146,7 @@ def test_records_are_sorted_chronologically_by_sold_at() -> None:
     assert result.dataframe["id"].tolist() == ["earlier", "middle", "later"]
 
 
-def test_process_sales_endpoint_returns_cleaned_records() -> None:
+def test_process_sales_endpoint_is_contained() -> None:
     client = TestClient(app)
     response = client.post(
         "/sales/process",
@@ -159,19 +159,11 @@ def test_process_sales_endpoint_returns_cleaned_records() -> None:
         },
     )
 
-    assert response.status_code == 200
-    body = response.json()
-    assert body["receivedCount"] == 3
-    assert body["validCount"] == 2
-    assert body["droppedInvalidCount"] == 1
-    assert [row["id"] for row in body["records"]] == [
-        "earlier",
-        "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
-    ]
+    assert response.status_code == 503
 
 
 def test_process_sales_endpoint_rejects_invalid_payload() -> None:
     client = TestClient(app)
     response = client.post("/sales/process", json={"sales": "not-a-list"})
 
-    assert response.status_code == 422
+    assert response.status_code == 503

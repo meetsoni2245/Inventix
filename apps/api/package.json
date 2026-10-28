@@ -11,6 +11,7 @@
     "format:check": "prettier --check \"src/**/*.ts\"",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
+    "db:provision-admin": "tsx scripts/provision-admin.ts",
     "test": "set \"NODE_ENV=test\" && set \"DATABASE_URL=database/test-integration.db\" && tsx --test src/utils/integration-test-db-cleanup.test.ts src/utils/ai-client.test.ts src/modules/ai/payloads.test.ts src/utils/errors.test.ts src/utils/test-db-guard.test.ts",
     "test:integration": "set \"NODE_ENV=test\" && set \"DATABASE_URL=database/test-integration.db\" && tsx --test src/utils/errors.integration.test.ts"
   },

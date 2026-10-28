@@ -15,6 +15,20 @@ export class NotFoundError extends AppError {
   }
 }
 
+export class ForbiddenError extends AppError {
+  constructor(message: string = 'Forbidden') {
+    super(message, 403);
+    this.name = 'ForbiddenError';
+  }
+}
+
+export class UnauthorizedError extends AppError {
+  constructor(message: string = 'Authentication required') {
+    super(message, 401);
+    this.name = 'UnauthorizedError';
+  }
+}
+
 export class ConflictError extends AppError {
   constructor(message: string = 'Resource conflict') {
     super(message, 409);

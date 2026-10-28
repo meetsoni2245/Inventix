@@ -216,7 +216,7 @@ def test_product_with_limited_history_has_no_inferred_past() -> None:
     assert series.firstObservedDate == series.lastObservedDate == "2026-11-15"
 
 
-def test_existing_health_and_sales_endpoints_still_respond() -> None:
+def test_health_remains_available_and_sales_endpoint_is_contained() -> None:
     client = TestClient(app)
 
     health = client.get("/health")
@@ -224,5 +224,4 @@ def test_existing_health_and_sales_endpoints_still_respond() -> None:
     assert health.json()["status"] == "ok"
 
     processed = client.post("/sales/process", json={"sales": [_sale()]})
-    assert processed.status_code == 200
-    assert processed.json()["validCount"] == 1
+    assert processed.status_code == 503

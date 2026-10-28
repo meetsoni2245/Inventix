@@ -1,10 +1,18 @@
 import { defineConfig } from 'drizzle-kit';
+import {
+  API_SCHEMA_PATH,
+  DRIZZLE_OUTPUT_PATH,
+  resolveDatabasePath,
+} from './src/config/database-path';
+import { loadEnvironmentFiles } from './src/config/env-loader';
+
+loadEnvironmentFiles();
 
 export default defineConfig({
-  schema: './src/db/schema.ts',
-  out: './drizzle',
+  schema: API_SCHEMA_PATH,
+  out: DRIZZLE_OUTPUT_PATH,
   dialect: 'sqlite',
   dbCredentials: {
-    url: process.env.DATABASE_URL || './database/inventix.db',
+    url: resolveDatabasePath(process.env.DATABASE_URL),
   },
 });

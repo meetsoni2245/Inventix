@@ -52,8 +52,7 @@ function withDatabaseUrl(value: string | undefined, action: () => void): void {
 
 describe('resolveTestDatabasePath', () => {
   it('derives the forbidden development path with the application default base', () => {
-    const applicationSrcDir = path.resolve(__dirname, '..', '..');
-    assert.equal(DEFAULT_DATABASE_PATH, path.resolve(applicationSrcDir, DEFAULT_DATABASE_URL));
+    assert.equal(DEFAULT_DATABASE_URL, DEFAULT_DATABASE_PATH);
   });
 
   it('resolves the dedicated test database path for a relative DATABASE_URL', () => {
@@ -70,10 +69,8 @@ describe('resolveTestDatabasePath', () => {
 
   it('is independent of the shell current working directory', () => {
     for (const directory of [os.tmpdir(), path.dirname(TEST_DB_DIR), originalCwd]) {
-      withDatabaseUrl('database/test-integration.db', () => {
-        let previous: string;
+      withDatabaseUrl('database/test-integration.db', () => {        let previous: string = process.cwd();
         try {
-          previous = process.cwd();
           process.chdir(directory);
           assert.equal(resolveTestDatabasePath(), TEST_DB_PATH);
         } finally {

@@ -360,15 +360,12 @@ def test_reusing_task2_dataset_preparation() -> None:
 # FastAPI Endpoints
 # ---------------------------------------------------------------------------
 
-def test_forecast_fastapi_endpoints() -> None:
+def test_forecast_fastapi_endpoints_are_contained() -> None:
     client = TestClient(app)
 
     # 1. POST /forecast with empty dataset
     resp = client.post("/forecast", json={"sales": []})
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["productCount"] == 0
-    assert data["forecasts"] == []
+    assert resp.status_code == 503
 
     # 2. POST /forecast/generate with valid sales
     sales = _daily_sales_series(PRODUCT_A, "2026-05-01", [10] * 14)
@@ -383,11 +380,7 @@ def test_forecast_fastapi_endpoints() -> None:
             "evalHorizonDays": 7,
         },
     )
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["productCount"] == 1
-    assert len(body["forecasts"][0]["predictions"]) == 7
-    assert body["forecasts"][0]["evaluation"]["evaluated"] is True
+    assert resp.status_code == 503
 
 
 def test_invalid_parameters_raise_value_error() -> None:
@@ -459,5 +452,4 @@ def test_holdout_under_exclude_policy_with_missing_dates() -> None:
 def test_fastapi_validation_error_on_invalid_horizon() -> None:
     client = TestClient(app)
     resp = client.post("/forecast", json={"forecastHorizonDays": 0})
-    assert resp.status_code == 422
-
+    assert resp.status_code == 503
