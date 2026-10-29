@@ -29,7 +29,7 @@ export async function registerUser(
       email,
       passwordHash,
       role: 'user',
-      isActive: 0,
+      isActive: process.env.NODE_ENV === "production" ? 0 : 1,
     } satisfies NewUser,
     database
   );

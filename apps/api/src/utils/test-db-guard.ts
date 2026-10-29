@@ -8,6 +8,8 @@ export const TEST_DB_FILENAME = 'test-integration.db';
 export const TEST_DB_DIR = path.resolve(REPO_ROOT, 'database');
 export const TEST_DB_PATH = path.resolve(TEST_DB_DIR, TEST_DB_FILENAME);
 
+export { DEFAULT_DATABASE_PATH };
+
 type FileIdentity = { dev: bigint; ino: bigint };
 type FileIdentityReader = (filePath: string) => FileIdentity;
 export type TestDatabaseGuardTestOptions = {
