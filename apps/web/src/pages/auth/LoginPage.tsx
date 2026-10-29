@@ -20,7 +20,7 @@ export function LoginPage() {
         body: JSON.stringify({ email, password }),
       });
       setToken(result.token);
-      navigate('/insights');
+      navigate('/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
