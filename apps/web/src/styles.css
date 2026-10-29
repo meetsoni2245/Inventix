@@ -801,3 +801,452 @@ pre {
     padding: 1.35rem 1.1rem;
   }
 }
+
+.register-page {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  min-height: 100vh;
+  min-height: 100svh;
+  background: #fff;
+  color: #17243b;
+  font-family: Inter, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+.register-brand-panel {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 100%;
+  flex-direction: column;
+  overflow: hidden;
+  padding: clamp(2rem, 5vw, 4.5rem);
+  background:
+    radial-gradient(ellipse at 74% 69%, rgba(37, 99, 235, 0.32), transparent 43%),
+    radial-gradient(ellipse at 0% 8%, rgba(36, 80, 145, 0.28), transparent 40%),
+    linear-gradient(145deg, #0b1730 0%, #10264b 56%, #123a72 100%);
+  color: #fff;
+}
+
+.register-brand {
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+
+.register-brand-mark {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(147, 197, 253, 0.4);
+  border-radius: 0.8rem;
+  background: rgba(37, 99, 235, 0.22);
+  color: #93c5fd;
+}
+
+.register-brand-mark svg {
+  width: 1.55rem;
+  height: 1.55rem;
+}
+
+.register-brand-copy {
+  z-index: 1;
+  max-width: 34rem;
+  margin-top: clamp(3.5rem, 10vh, 7rem);
+}
+
+.register-eyebrow {
+  color: #93c5fd;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+
+.register-brand-copy h2 {
+  margin: 1rem 0 1rem;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: clamp(2.35rem, 4vw, 3.7rem);
+  font-weight: 700;
+  letter-spacing: -0.055em;
+  line-height: 1.12;
+}
+
+.register-brand-copy p {
+  max-width: 29rem;
+  margin: 0;
+  color: #c4d2e7;
+  font-size: 1rem;
+  line-height: 1.7;
+}
+
+.register-features {
+  z-index: 1;
+  display: grid;
+  gap: 0.85rem;
+  margin: 2rem 0 0;
+  padding: 0;
+  color: #e6effc;
+  font-size: 0.9rem;
+  font-weight: 550;
+  list-style: none;
+}
+
+.register-features li {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.register-feature-icon {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(147, 197, 253, 0.25);
+  border-radius: 0.65rem;
+  background: rgba(96, 165, 250, 0.11);
+  color: #9dc5ff;
+}
+
+.register-feature-icon svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+
+.register-illustration {
+  position: relative;
+  width: min(100%, 34rem);
+  margin: auto auto 0;
+  aspect-ratio: 520 / 300;
+}
+
+.register-illustration-glow {
+  position: absolute;
+  inset: 20% 12%;
+  border-radius: 50%;
+  background: #3b82f6;
+  filter: blur(4rem);
+  opacity: 0.14;
+}
+
+.register-illustration svg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.register-brand-footer {
+  z-index: 1;
+  margin: 1rem 0 0;
+  color: #9fb3d1;
+  font-size: 0.8rem;
+  letter-spacing: 0.04em;
+}
+
+.register-content {
+  display: grid;
+  min-width: 0;
+  place-items: center;
+  padding: clamp(2rem, 5vw, 5rem);
+}
+
+.register-card {
+  width: min(100%, 31rem);
+}
+
+.register-mobile-brand {
+  display: none;
+  align-items: center;
+  gap: 0.7rem;
+  margin-bottom: 2rem;
+  color: #17243b;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+
+.register-mobile-brand .register-brand-mark {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.register-heading {
+  margin-bottom: 1.8rem;
+}
+
+.register-heading h1 {
+  margin: 0 0 0.6rem;
+  color: #101c32;
+  font-family: "Plus Jakarta Sans", Inter, sans-serif;
+  font-size: clamp(1.9rem, 3vw, 2.35rem);
+  font-weight: 700;
+  letter-spacing: -0.05em;
+}
+
+.register-heading p {
+  margin: 0;
+  color: #64748b;
+  font-size: 0.98rem;
+  line-height: 1.6;
+}
+
+.register-form {
+  display: grid;
+  gap: 1.1rem;
+}
+
+.register-field label {
+  display: block;
+  margin: 0 0 0.5rem;
+  color: #263650;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.register-field input {
+  width: 100%;
+  max-width: none;
+  height: 3rem;
+  padding: 0 0.9rem;
+  border: 1px solid #d5deeb;
+  border-radius: 0.65rem;
+  outline: none;
+  background: #fff;
+  color: #17243b;
+  font-size: 0.92rem;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.register-field input::placeholder {
+  color: #9aa8bb;
+}
+
+.register-field input:focus-visible,
+.register-password-input:focus-within input {
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+}
+
+.register-password-input {
+  position: relative;
+}
+
+.register-password-input input {
+  padding-right: 4.25rem;
+}
+
+.register-password-input input[aria-invalid="true"] {
+  border-color: #d92d20;
+}
+
+.register-password-input input[aria-invalid="true"]:focus-visible {
+  box-shadow: 0 0 0 3px rgba(217, 45, 32, 0.13);
+}
+
+.register-password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 0.8rem;
+  margin: 0;
+  padding: 0.3rem;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: #315ea8;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.register-password-toggle:hover {
+  color: #1e40af;
+}
+
+.register-password-toggle:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+  border-radius: 0.2rem;
+}
+
+.register-password-hint,
+.register-confirm-feedback {
+  min-height: 1.1rem;
+  margin: 0.4rem 0 0;
+  color: #718096;
+  font-size: 0.76rem;
+}
+
+.register-password-hint span {
+  margin-right: 0.35rem;
+  color: #9aa8bb;
+}
+
+.register-password-hint span.is-valid,
+.register-confirm-feedback.is-valid {
+  color: #16803c;
+}
+
+.register-confirm-feedback.is-error {
+  color: #b42318;
+}
+
+.register-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin: 0.1rem 0 0;
+  color: #59677c;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.register-consent input {
+  width: 1rem;
+  height: 1rem;
+  flex: 0 0 auto;
+  margin: 0.15rem 0 0;
+  accent-color: #2563eb;
+}
+
+.register-consent input:focus-visible {
+  outline: 3px solid rgba(59, 130, 246, 0.3);
+  outline-offset: 2px;
+}
+
+.register-submit {
+  display: flex;
+  width: 100%;
+  min-height: 3.2rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  margin: 0.2rem 0 0;
+  padding: 0.75rem 1rem;
+  border-radius: 0.65rem;
+  background: linear-gradient(100deg, #2563eb, #1d4ed8);
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.2);
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  transition: box-shadow 150ms ease, transform 150ms ease, background 150ms ease;
+}
+
+.register-submit:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: linear-gradient(100deg, #1d4ed8, #1e40af);
+  box-shadow: 0 10px 22px rgba(37, 99, 235, 0.28);
+}
+
+.register-submit:focus-visible {
+  outline: 3px solid rgba(59, 130, 246, 0.35);
+  outline-offset: 3px;
+}
+
+.register-submit:disabled {
+  cursor: wait;
+  opacity: 0.75;
+}
+
+.register-submit svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.register-error {
+  margin: 0;
+  color: #b42318;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.register-signin {
+  margin: 1.5rem 0 0;
+  color: #64748b;
+  font-size: 0.88rem;
+  text-align: center;
+}
+
+.register-signin a {
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.register-signin a:hover {
+  color: #1e40af;
+  text-decoration: underline;
+}
+
+.register-signin a:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 3px;
+  border-radius: 0.15rem;
+}
+
+@media (max-width: 1000px) and (min-width: 701px) {
+  .register-page {
+    grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+  }
+
+  .register-brand-panel {
+    padding: 2.5rem;
+  }
+
+  .register-brand-copy h2 {
+    font-size: clamp(2.2rem, 4vw, 3rem);
+  }
+
+  .register-content {
+    padding: 2.5rem;
+  }
+}
+
+@media (max-width: 700px) {
+  .register-page {
+    grid-template-columns: minmax(0, 1fr);
+    background: #f7f9fc;
+  }
+
+  .register-brand-panel {
+    display: none;
+  }
+
+  .register-content {
+    padding: 2rem 1.25rem;
+  }
+
+  .register-card {
+    padding: clamp(1.5rem, 7vw, 2.5rem);
+    border: 1px solid #e6ebf2;
+    border-radius: 1rem;
+    background: #fff;
+    box-shadow: 0 16px 40px rgba(16, 28, 50, 0.07);
+  }
+
+  .register-mobile-brand {
+    display: flex;
+  }
+}
+
+@media (max-width: 380px) {
+  .register-content {
+    padding: 1rem 0.75rem;
+  }
+
+  .register-card {
+    padding: 1.35rem 1.1rem;
+  }
+}
