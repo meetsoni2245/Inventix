@@ -405,6 +405,83 @@ Keep frontend and backend responsibilities separated.
 
 Prefer explicit business rules over implicit behavior.
 
+## Production Docker Deployment
+
+Inventix provides a complete containerized stack using Docker and Docker Compose with three services:
+1. **Frontend (`web`)**: Vite + React static SPA served by Nginx with reverse proxy to `/api` and `/health`, and SPA history fallback.
+2. **API (`api`)**: Express Node.js application running compiled TypeScript with native `better-sqlite3` and persistent SQLite volume mount.
+3. **AI Service (`ai-service`)**: Python 3.11 FastAPI service running on Uvicorn.
+
+### Prerequisites
+- Docker Engine 24+ and Docker Compose v2+
+- Existing SQLite database in `database/inventix.db`
+
+### 1. Configuration
+Create or configure your environment file (`.env` in the repository root):
+```bash
+cp .env.example .env
+```
+Ensure `JWT_SECRET` is set to a secure, random string with at least 32 characters in production:
+```env
+JWT_SECRET=your-secure-random-32-character-secret-minimum
+PORT=3000
+WEB_PORT=80
+CORS_ORIGIN=http://localhost
+DATABASE_URL=/app/database/inventix.db
+AI_SERVICE_URL=http://ai-service:8000
+```
+
+### 2. Building Images
+Build all service containers using Docker Compose:
+```bash
+docker compose build
+```
+
+### 3. Starting the Services
+Start the full stack in detached mode:
+```bash
+docker compose up -d
+```
+Docker Compose checks the health of `ai-service` before starting `api`, and checks the health of `api` before launching `web`.
+
+### 4. Viewing Logs and Checking Health
+Check container status and health:
+```bash
+docker compose ps
+```
+Follow logs for all services or an individual service:
+```bash
+docker compose logs -f
+docker compose logs -f api
+docker compose logs -f ai-service
+docker compose logs -f web
+```
+
+### 5. Stopping the Stack
+To shut down containers gracefully while keeping all database files intact:
+```bash
+docker compose down
+```
+
+### 6. Database Persistence & Backup
+The SQLite database is mounted from `./database` on the host to `/app/database` inside the container.
+
+To create a safe backup while the stack is active:
+```bash
+# On Linux / macOS:
+cp database/inventix.db database/inventix.db.backup-$(date +%Y%m%d%H%M%S)
+
+# On Windows PowerShell:
+Copy-Item database/inventix.db "database/inventix.db.backup-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
+```
+
+### Troubleshooting
+- **API fails with `JWT_SECRET must be configured with at least 32 characters in production`**: Verify `JWT_SECRET` in `.env` is at least 32 characters long.
+- **Port 80 already in use**: Set `WEB_PORT=8080` in `.env` and restart with `docker compose up -d`.
+- **Database permission issues**: The container runs under non-root `node` (UID 1000). Ensure host directory `./database` permits read/write access.
+
+---
+
 Project Status
 
 Inventix is under active development. The backend transactional foundation is implemented, while frontend integration, AI forecasting, replenishment intelligence, and several end-to-end workflows continue to be developed.

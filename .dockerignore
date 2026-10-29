@@ -1,0 +1,46 @@
+# Git & VCS
+.git/
+.gitignore
+
+# Dependencies
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Build artifacts
+dist/
+build/
+*.tsbuildinfo
+.next/
+
+# Environment files and credentials
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Test and coverage
+coverage/
+.nyc_output/
+
+# Temporary databases, test databases, and logs
+database/test-*.db
+database/*.db-journal
+database/*.db-wal
+database/*.db-shm
+database/*.pre-seed-backup.db
+database/*.pre-migration-*.db
+database/*.pre-tenant-*.db
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS metadata
+.DS_Store
+Thumbs.db
+
