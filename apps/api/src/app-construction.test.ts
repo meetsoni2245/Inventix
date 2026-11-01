@@ -146,6 +146,20 @@ describe('production Express construction and route registration', () => {
       }
     }
     assert.equal(executedBusinessHandlers.size, 0);
+
+    const guardedPurchaseOrders = await fetch(`${baseUrl}/api/purchase-orders`, {
+      headers: {
+        Authorization: `******'ordinary-user')}`,
+        'x-organization-id': 'forged-organization',
+      },
+    });
+    assert.equal(guardedPurchaseOrders.status, 503);
+    assert.deepEqual(await guardedPurchaseOrders.json(), {
+      error: {
+        message: 'Business access is unavailable until organization authorization is enabled',
+      },
+    });
+    assert.equal(executedBusinessHandlers.size, 0);
   });
 
   it('contains nested routes, unsupported methods, and unknown paths within business prefixes', async () => {

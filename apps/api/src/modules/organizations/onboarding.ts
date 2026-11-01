@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type Database from 'better-sqlite3';
 import { ConflictError, UnauthorizedError } from '../../utils/errors';
+import * as repository from './repository';
 
 const createOrganizationSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -77,6 +78,13 @@ export function createOrganizationOnboardingService(database: Database.Database)
   });
 
   return {
+    listForActor(actorId: string): repository.ActiveOrganizationMembership[] {
+      if (repository.findAccountEligibility(database, actorId) !== true) {
+        throw new UnauthorizedError('Authentication required');
+      }
+      return repository.findActiveOrganizationsForUser(database, actorId);
+    },
+
     create(actorId: string, input: unknown): CreatedOrganization {
       try {
         return create.immediate(actorId, input);

@@ -9,7 +9,15 @@ import {
   type Return,
 } from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../utils/errors';
+import { returnStatusSchema } from './schema';
 import * as repository from './repository';
+
+const allowedReturnStatusTransitions: Record<string, readonly string[]> = {
+  pending: ['pending', 'received'],
+  approved: ['approved'],
+  rejected: ['rejected'],
+  received: [],
+};
 
 export async function getReturns(): Promise<Return[]> {
   return repository.findAll();
@@ -30,6 +38,10 @@ export async function getReturnsByProductId(productId: string): Promise<Return[]
 }
 
 export async function createReturn(data: NewReturn): Promise<Return> {
+  if (data.status !== undefined && data.status !== 'pending') {
+    throw new ConflictError('Returns must be created with pending status');
+  }
+
   let createdReturn: Return | undefined;
 
   const transaction = sqlite.transaction(() => {
@@ -58,34 +70,34 @@ export async function createReturn(data: NewReturn): Promise<Return> {
 }
 
 export async function updateReturn(id: string, data: Partial<NewReturn>): Promise<Return> {
-  const existing = await repository.findById(id);
+  let updatedReturn: Return | undefined;
 
-  if (!existing) {
-    throw new NotFoundError(`Return with ID '${id}' not found`);
-  }
+  const transaction = sqlite.transaction(() => {
+    const returnRecord = db.select().from(returns).where(eq(returns.id, id)).get();
 
-  if (data.status === 'received') {
-    if (existing.status !== 'pending') {
-      throw new ConflictError(
-        `Return with ID '${id}' is not in pending status (current status: '${existing.status}')`
-      );
+    if (!returnRecord) {
+      throw new NotFoundError(`Return with ID '${id}' not found`);
     }
 
-    let updatedReturn: Return | undefined;
+    if (returnRecord.status === 'received' && Object.keys(data).length > 0) {
+      throw new ConflictError('A received return cannot be changed');
+    }
 
-    const transaction = sqlite.transaction(() => {
-      const returnRecord = db.select().from(returns).where(eq(returns.id, id)).get();
-
-      if (!returnRecord) {
-        throw new NotFoundError(`Return with ID '${id}' not found`);
+    if (data.status !== undefined) {
+      const parsedStatus = returnStatusSchema.safeParse(data.status);
+      if (!parsedStatus.success) {
+        throw new ConflictError(`Invalid return status '${data.status}'`);
       }
 
-      if (returnRecord.status !== 'pending') {
+      const allowedStatuses = allowedReturnStatusTransitions[returnRecord.status] ?? [];
+      if (!allowedStatuses.includes(parsedStatus.data)) {
         throw new ConflictError(
-          `Return with ID '${id}' is not in pending status (current status: '${returnRecord.status}')`
+          `Cannot change return status from '${returnRecord.status}' to '${parsedStatus.data}'`
         );
       }
+    }
 
+    if (data.status === 'received') {
       const product = db
         .select()
         .from(products)
@@ -107,7 +119,6 @@ export async function updateReturn(id: string, data: Partial<NewReturn>): Promis
       }
 
       const quantityToReceive = returnRecord.quantity;
-
       const updatedStock = db
         .update(inventory)
         .set({
@@ -136,50 +147,51 @@ export async function updateReturn(id: string, data: Partial<NewReturn>): Promis
       if (!stockEvent) {
         throw new ConflictError('Stock event could not be created');
       }
+    }
 
+    let updateData: Partial<NewReturn> = data;
+    if (data.status === 'received') {
       const { quantity: _quantity, ...updateFields } = data;
+      updateData = { ...updateFields, status: 'received' };
+    }
 
-      updatedReturn = db
-        .update(returns)
-        .set({
-          ...updateFields,
-          status: 'received',
-        })
-        .where(eq(returns.id, id))
-        .returning()
-        .get();
+    updatedReturn = db
+      .update(returns)
+      .set(updateData)
+      .where(eq(returns.id, id))
+      .returning()
+      .get();
 
-      if (!updatedReturn) {
-        throw new ConflictError('Return could not be updated');
-      }
-    });
+    if (!updatedReturn) {
+      throw new ConflictError('Return could not be updated');
+    }
+  });
 
-    transaction();
+  transaction();
 
-    return updatedReturn!;
-  }
-
-  const returnRecord = await repository.update(id, data);
-
-  if (!returnRecord) {
-    throw new NotFoundError(`Return with ID '${id}' not found`);
-  }
-
-  return returnRecord;
+  return updatedReturn!;
 }
 
 export async function deleteReturn(id: string): Promise<Return> {
-  const existing = await repository.findById(id);
+  let deletedReturn: Return | undefined;
 
-  if (!existing) {
-    throw new NotFoundError(`Return with ID '${id}' not found`);
-  }
+  const transaction = sqlite.transaction(() => {
+    const existing = db.select().from(returns).where(eq(returns.id, id)).get();
 
-  const returnRecord = await repository.delete(id);
+    if (!existing) {
+      throw new NotFoundError(`Return with ID '${id}' not found`);
+    }
+    if (existing.status === 'received') {
+      throw new ConflictError('A received return cannot be deleted');
+    }
 
-  if (!returnRecord) {
-    throw new NotFoundError(`Return with ID '${id}' not found`);
-  }
+    deletedReturn = db.delete(returns).where(eq(returns.id, id)).returning().get();
+    if (!deletedReturn) {
+      throw new NotFoundError(`Return with ID '${id}' not found`);
+    }
+  });
 
-  return returnRecord;
+  transaction.immediate();
+
+  return deletedReturn!;
 }

@@ -61,7 +61,7 @@ describe('Auth service registration and login flow', () => {
     const stored = await repository.findByEmail(email, testDb);
     assert.equal(stored?.isActive, 1);
     // Ensure passwordHash is not exposed in the registration response
-    assert.equal((user as any).passwordHash, undefined);
+    assert.equal(Object.hasOwn(user, 'passwordHash'), false);
   });
 
   it('allows login immediately after registration in dev env', async () => {
@@ -77,7 +77,7 @@ describe('Auth service registration and login flow', () => {
   it('rejects login for a non‑existent account', async () => {
     await assert.rejects(
       () => loginUser('nonexistent@example.com', 'whatever', testDb),
-      (err: any) => err instanceof NotFoundError
+      (err: unknown) => err instanceof NotFoundError
     );
   });
 
@@ -94,7 +94,7 @@ describe('Auth service registration and login flow', () => {
       assert.equal(stored?.isActive, 0);
       await assert.rejects(
         () => loginUser(email, password, testDb),
-        (err: any) => err instanceof NotFoundError
+        (err: unknown) => err instanceof NotFoundError
       );
     } finally {
       process.env.NODE_ENV = original;
@@ -107,8 +107,21 @@ describe('Auth service registration and login flow', () => {
     await registerUser('First', email, pwd, testDb);
     await assert.rejects(
       () => registerUser('Second', email, pwd, testDb),
-      (err: any) => err instanceof ConflictError
+      (err: unknown) => err instanceof ConflictError
     );
+  });
+
+  it('rejects concurrent registrations that differ only by email casing', async () => {
+    const results = await Promise.allSettled([
+      registerUser('First', 'Race@example.com', 'Password123!', testDb),
+      registerUser('Second', 'race@example.com', 'Password123!', testDb),
+    ]);
+
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    const rejected = results.filter((result) => result.status === 'rejected');
+    assert.equal(rejected.length, 1);
+    assert.ok(rejected[0].status === 'rejected' && rejected[0].reason instanceof ConflictError);
+    assert.equal((await testDb.select().from(users)).length, 1);
   });
 
   it('does not modify existing accounts when a new user registers', async () => {

@@ -10,13 +10,22 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function apiFetchWithOrganization<T>(
+  path: string,
+  options: RequestInit,
+  organizationId: string | null
+): Promise<T> {
   const headers = new Headers(options.headers);
+  headers.delete('x-organization-id');
   headers.set('Content-Type', 'application/json');
 
   const token = getToken();
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  if (organizationId) {
+    headers.set('x-organization-id', organizationId);
   }
 
   const response = await fetch(path, { ...options, headers });
@@ -40,4 +49,21 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   }
 
   return data as T;
+}
+
+export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  return apiFetchWithOrganization(path, options, null);
+}
+
+export async function tenantApiFetch<T>(
+  path: string,
+  organizationId: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const selectedOrganizationId = organizationId.trim();
+  if (!selectedOrganizationId) {
+    throw new ApiError('Select an organization before requesting tenant data', 400);
+  }
+
+  return apiFetchWithOrganization(path, options, selectedOrganizationId);
 }

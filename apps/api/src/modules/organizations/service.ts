@@ -40,18 +40,6 @@ function requireActiveOrganization(database: Database.Database, organizationId: 
   }
 }
 
-function requireOwnerMembership(
-  database: Database.Database,
-  organizationId: string,
-  actorId: string
-): repository.MembershipRecord {
-  const membership = repository.findActiveMembershipForUser(database, organizationId, actorId);
-  if (!membership || membership.role !== 'Owner') {
-    throw new ForbiddenError();
-  }
-  return membership;
-}
-
 export function createOrganizationMembershipService(database: Database.Database) {
   return {
     getMembershipForActor(

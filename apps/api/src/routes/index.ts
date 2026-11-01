@@ -1,11 +1,11 @@
 import { authenticate } from '../middleware/auth';
 import { createRequireOrganizationContext } from '../middleware/organization-context';
 import { sqlite } from '../db';
+import { Router } from 'express';
 import inventoryRouter from '../modules/inventory/routes';
 import productsRouter from '../modules/products/routes';
 import salesRouter from '../modules/sales/routes';
 import stockEventsRouter from '../modules/stock-events/routes';
-import suppliersRouter from '../modules/suppliers/routes';
 import purchaseOrdersRouter from '../modules/purchase-orders/routes';
 import authRouter from '../modules/auth/routes';
 import usersRouter from '../modules/users/routes';
@@ -21,6 +21,21 @@ import {
   createRequireProductTenantSchema,
   createTenantProductRouter,
 } from '../modules/products/tenant-routes';
+import { createSqliteTenantInventoryPersistence } from '../modules/inventory/sqlite-tenant-persistence';
+import {
+  createRequireInventoryTenantSchema,
+  createTenantInventoryRouter,
+} from '../modules/inventory/tenant-routes';
+import { createSqliteTenantSupplierPersistence } from '../modules/suppliers/sqlite-tenant-persistence';
+import {
+  createRequireSupplierTenantSchema,
+  createTenantSupplierRouter,
+} from '../modules/suppliers/tenant-routes';
+import {
+  createRequirePurchaseOrderTenantSchema,
+  createTenantPurchaseOrderRouter,
+} from '../modules/purchase-orders/tenant-routes';
+import { purchaseOrderService } from '../modules/purchase-orders/service';
 
 export default createApiRouter({
   authenticate,
@@ -29,7 +44,7 @@ export default createApiRouter({
     products: productsRouter,
     sales: salesRouter,
     stockEvents: stockEventsRouter,
-    suppliers: suppliersRouter,
+    suppliers: Router(),
     purchaseOrders: purchaseOrdersRouter,
     returns: returnsRouter,
     forecasts: forecastsRouter,
@@ -44,6 +59,23 @@ export default createApiRouter({
     createSqliteTenantProductPersistence(sqlite),
     createRequireProductTenantSchema(sqlite)
   ),
+  tenantInventoryRouter: createTenantInventoryRouter(
+    createRequireOrganizationContext(sqlite),
+    createSqliteTenantInventoryPersistence(sqlite),
+    createRequireInventoryTenantSchema(sqlite)
+  ),
+  tenantSuppliersRouter: createTenantSupplierRouter(
+    createRequireOrganizationContext(sqlite),
+    createSqliteTenantSupplierPersistence(sqlite),
+    createRequireSupplierTenantSchema(sqlite)
+  ),
+  tenantPurchaseOrdersRouter: createTenantPurchaseOrderRouter(
+  createRequireOrganizationContext(sqlite),
+  // Keep the tenant schema readiness guard.
+  // We need to import its factory too.
+  createRequirePurchaseOrderTenantSchema(sqlite),
+  purchaseOrderService
+),
   authRouter,
   usersRouter,
 });

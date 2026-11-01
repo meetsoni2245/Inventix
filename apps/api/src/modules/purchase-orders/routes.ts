@@ -1,17 +1,13 @@
-// TODO: Purchase-orders routes
-import { Router } from 'express';
-import * as controller from './controller';
+import { sqlite } from '../../db';
+import { createRequireOrganizationContext } from '../../middleware/organization-context';
+import { purchaseOrderService } from './service';
+import {
+  createRequirePurchaseOrderTenantSchema,
+  createTenantPurchaseOrderRouter,
+} from './tenant-routes';
 
-const router = Router();
-
-router.get('/supplier/:supplierId', controller.getPurchaseOrdersBySupplierId);
-router.get('/product/:productId', controller.getPurchaseOrdersByProductId);
-router.get('/:id', controller.getPurchaseOrderById);
-
-router.get('/', controller.getPurchaseOrders);
-router.post('/', controller.createPurchaseOrder);
-router.post('/:id/receive', controller.receivePurchaseOrder);
-router.patch('/:id', controller.updatePurchaseOrder);
-router.delete('/:id', controller.deletePurchaseOrder);
-
-export default router;
+export default createTenantPurchaseOrderRouter(
+  createRequireOrganizationContext(sqlite),
+  createRequirePurchaseOrderTenantSchema(sqlite),
+  purchaseOrderService
+);

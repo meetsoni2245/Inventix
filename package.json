@@ -18,8 +18,10 @@
   "devDependencies": {
     "@types/node": "^26.5.1",
     "concurrently": "^10.0.6",
-    "ts-node-dev": "^2.0.0",
-    "typescript": "^7.0.2"
+    "typescript": "^6.0.3"
+  },
+  "overrides": {
+    "esbuild": "^0.25.0",
+    "minimatch": "^11.0.1"
   }
-
 }

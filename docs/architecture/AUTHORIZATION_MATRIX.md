@@ -20,6 +20,7 @@ Status: architecture draft for review. Current behavior is verified from source.
 - Existing `user`, `staff`, and `admin` roles must not be silently remapped.
 - Tenant selection must not be treated as proof of membership. The source architecture has no current active-tenant model.
 - Organization membership roles are `Owner`, `Manager`, and `Staff`; there is no `Viewer` role. Only active Owners may assign or change membership roles. Managers and Staff cannot grant or elevate membership privileges, no self-promotion is allowed, and the last active Owner must be protected.
+- For the tenant purchase-order workflow, the selected endpoint policy is Owner/Manager write access (create, update, receive, delete) and Staff read-only. This decision applies only to purchase orders and does not settle permissions for other business modules.
 - Membership and ownership changes must be auditable. Audit coverage, integrity, access, and retention remain design questions under D13.
 - Preserve global role values `user`, `staff`, and `admin` without mapping them to membership roles. Global `admin` does not automatically confer tenant membership or ownership. Preserve existing global-admin semantics, subject to review of actual authorization behavior and prevention of unintended tenant access.
 - Organization authorization requires an explicit valid membership and permission check. Revalidate membership and permissions server-side; stale JWT role claims are not authority. Validate tenant scope and resource relationships, and fail closed for unknown or invalid authorization states.
@@ -57,8 +58,10 @@ Legend: **Required** means the authorization check must exist in the target. **P
 | Adjust inventory / receive stock | Organization + location | Inventory-adjustment permission; validate product/location scope transactionally | Policy TBD |
 | Create/view sales | Organization + location | Sales permission; scope reads and validate product/location | Policy TBD |
 | View/create stock events | Organization + location | Movement permission; ensure event matches authorized movement and source | Policy TBD |
-| Manage suppliers and purchase orders | Organization; destination location for receipt | Procurement permission; verify supplier, products, and destination belong to organization | Policy TBD |
-| Receive purchase order | Organization + destination location | Receive-stock permission, checked before transactional inventory effects | Policy TBD |
+| Manage suppliers | Organization | Verify supplier and related records belong to organization | Policy TBD |
+| Create/update/delete purchase orders | Organization | Verify active membership and supplier/product ownership within the write transaction | Owner/Manager (selected for tenant PO workflow) |
+| Read purchase orders | Organization | Verify active membership and scope every query by supplier and product ownership | Owner/Manager/Staff |
+| Receive purchase order | Organization; destination location when supported | Verify write permission and supplier/product/inventory scope within the atomic receipt transaction | Owner/Manager (selected for tenant PO workflow) |
 | Create/process returns | Organization + processing location and agreed original sale | Return permission; validate source transaction and product scope | Policy TBD |
 | View/generate forecast | Organization or location aggregation | Forecast permission; select only authorized data at requested aggregation level | Policy TBD |
 | Create/execute replenishment | Organization + destination location | Replenishment permission; separate advisory recommendation from stock/purchase mutation | Policy TBD |
