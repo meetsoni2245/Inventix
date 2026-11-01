@@ -27,6 +27,13 @@ export interface OrganizationAccessContext {
   role: OrganizationMembershipRole;
 }
 
+export interface ActiveOrganizationMembership {
+  organizationId: string;
+  organizationName: string;
+  role: OrganizationMembershipRole;
+  status: 'active';
+}
+
 interface AccountEligibilityRecord {
   is_active: number;
 }
@@ -76,6 +83,50 @@ export function findActiveOrganizationAccess(
     userId,
     role: rows[0].role,
   };
+}
+
+export function findActiveOrganizationsForUser(
+  database: Database.Database,
+  userId: string
+): ActiveOrganizationMembership[] {
+  const rows = database
+    .prepare(
+      `SELECT organizations.id AS organizationId,
+              organizations.name AS organizationName,
+              memberships.role AS role,
+              memberships.status AS status
+       FROM organization_memberships AS memberships
+       INNER JOIN organizations
+         ON organizations.id = memberships.organization_id
+       INNER JOIN users
+         ON users.id = memberships.user_id
+       WHERE memberships.user_id = ?
+         AND memberships.status = 'active'
+         AND organizations.status = 'active'
+         AND users.is_active = 1
+       ORDER BY organizations.name COLLATE NOCASE, organizations.id`
+    )
+    .all(userId) as Array<{
+    organizationId: string;
+    organizationName: string;
+    role: string;
+    status: string;
+  }>;
+
+  return rows.flatMap((row) => {
+    if (
+      (row.role !== 'Owner' && row.role !== 'Manager' && row.role !== 'Staff') ||
+      row.status !== 'active'
+    ) {
+      return [];
+    }
+    return [{
+      organizationId: row.organizationId,
+      organizationName: row.organizationName,
+      role: row.role,
+      status: 'active',
+    }];
+  });
 }
 
 export function findAccountEligibility(

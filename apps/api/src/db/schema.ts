@@ -165,10 +165,10 @@ export const products = sqliteTable(
       .$defaultFn(() => crypto.randomUUID()),
     organizationId: text('organization_id').references(() => organizations.id),
     name: text('name').notNull(),
-    sku: text('sku').notNull().unique(),
+    sku: text('sku').notNull(),
     description: text('description'),
     category: text('category'),
-    barcode: text('barcode').unique(),
+    barcode: text('barcode'),
     unitPriceInCents: integer('unit_price_in_cents').notNull(),
     createdAt: text('created_at')
       .notNull()
@@ -177,7 +177,12 @@ export const products = sqliteTable(
       .notNull()
       .default(sql`(CURRENT_TIMESTAMP)`),
   },
-  (table) => [index('products_organization_id_idx').on(table.organizationId)]
+  (table) => [
+    index('products_organization_id_idx').on(table.organizationId),
+    uniqueIndex('products_sku_org_unique').on(table.organizationId, table.sku),
+    // Global barcode uniqueness (unique across all organizations)
+    uniqueIndex('products_barcode_unique').on(table.barcode),
+  ]
 );
 
 export type Product = typeof products.$inferSelect;
@@ -248,6 +253,7 @@ export const suppliers = sqliteTable('suppliers', {
   id: text('id')
     .primaryKey()
     .$defaultFn(() => crypto.randomUUID()),
+  organizationId: text('organization_id').references(() => organizations.id),
   name: text('name').notNull(),
   email: text('email'),
   phone: text('phone'),
@@ -258,7 +264,7 @@ export const suppliers = sqliteTable('suppliers', {
   updatedAt: text('updated_at')
     .notNull()
     .default(sql`(CURRENT_TIMESTAMP)`),
-});
+}, (table) => [index('suppliers_organization_id_idx').on(table.organizationId)]);
 
 export type Supplier = typeof suppliers.$inferSelect;
 export type NewSupplier = typeof suppliers.$inferInsert;

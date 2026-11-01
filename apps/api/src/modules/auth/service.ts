@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { NewUser, User } from '../../db/schema';
 import { env } from '../../config/env';
-import { ConflictError, NotFoundError } from '../../utils/errors';
+import { ConflictError, NotFoundError, isSqliteConstraintError } from '../../utils/errors';
 import * as repository from './repository';
 
 type DbInstance = typeof db;
@@ -15,7 +15,8 @@ export async function registerUser(
   password: string,
   database?: DbInstance
 ): Promise<Omit<User, 'passwordHash'>> {
-  const existing = await repository.findByEmail(email, database);
+  const normalizedEmail = email.trim().toLowerCase();
+  const existing = await repository.findByEmail(normalizedEmail, database);
 
   if (existing) {
     throw new ConflictError('A user with this email already exists');
@@ -23,16 +24,28 @@ export async function registerUser(
 
   const passwordHash = await bcrypt.hash(password, 12);
 
-  const user = await repository.create(
-    {
-      name,
-      email,
-      passwordHash,
-      role: 'user',
-      isActive: process.env.NODE_ENV === "production" ? 0 : 1,
-    } satisfies NewUser,
-    database
-  );
+  let user: User;
+  try {
+    user = await repository.create(
+      {
+        name,
+        email: normalizedEmail,
+        passwordHash,
+        role: 'user',
+        isActive: process.env.NODE_ENV === "production" ? 0 : 1,
+      } satisfies NewUser,
+      database
+    );
+  } catch (error) {
+    if (
+      isSqliteConstraintError(error) &&
+      error instanceof Error &&
+      /UNIQUE constraint failed:\s*users\.email$/i.test(error.message)
+    ) {
+      throw new ConflictError('A user with this email already exists');
+    }
+    throw error;
+  }
 
   const { passwordHash: _, ...safeUser } = user;
   return safeUser;
@@ -43,7 +56,7 @@ export async function loginUser(
   password: string,
   database?: DbInstance
 ): Promise<{ token: string; user: Omit<User, 'passwordHash' | 'isActive'> }> {
-  const user = await repository.findByEmail(email, database);
+  const user = await repository.findByEmail(email.trim().toLowerCase(), database);
 
   if (!user || user.isActive !== 1) {
     throw new NotFoundError('Invalid email or password');

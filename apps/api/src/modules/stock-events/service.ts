@@ -57,9 +57,10 @@ export async function createStockEvent(data: NewStockEvent): Promise<StockEvent>
       );
     }
 
-    if (newQuantity < 0) {
+    const minimumQuantity = normalizedType === 'STOCK_OUT' ? stock.reservedQuantity : 0;
+    if (newQuantity < minimumQuantity) {
       throw new ConflictError(
-        `Insufficient stock for product '${data.productId}'. Available: ${stock.quantity}, requested deduction: ${data.quantity}`
+        `Insufficient stock for product '${data.productId}'. Available: ${stock.quantity - stock.reservedQuantity}, requested deduction: ${data.quantity}`
       );
     }
 

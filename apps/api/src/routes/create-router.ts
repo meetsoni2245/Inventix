@@ -1,11 +1,18 @@
 import { Router, type RequestHandler } from 'express';
-import { mountContainedBusinessRouters, type BusinessRouters } from '../middleware/business-access';
+import {
+  mountContainedBusinessRouters,
+  type BusinessRouterExclusion,
+  type BusinessRouters,
+} from '../middleware/business-access';
 
 export interface ApiRouteDependencies {
   authenticate: RequestHandler;
   businessRouters: BusinessRouters;
   organizationRouter?: Router;
   tenantProductsRouter?: Router;
+  tenantInventoryRouter?: Router;
+  tenantSuppliersRouter?: Router;
+  tenantPurchaseOrdersRouter?: Router;
   authRouter: Router;
   usersRouter: Router;
 }
@@ -14,14 +21,55 @@ export function createApiRouter(dependencies: ApiRouteDependencies): Router {
   const router = Router();
 
   if (dependencies.organizationRouter && dependencies.tenantProductsRouter) {
-    mountContainedBusinessRouters(router, dependencies.authenticate, dependencies.businessRouters, [
-      'products',
-    ]);
+    const containedRoutes: BusinessRouterExclusion[] = ['products'];
+    if (dependencies.tenantInventoryRouter) {
+      containedRoutes.push('inventory');
+    }
+    if (dependencies.tenantSuppliersRouter) {
+      containedRoutes.push('suppliers');
+    }
+    if (dependencies.tenantPurchaseOrdersRouter) {
+      containedRoutes.push('purchaseOrders');
+    }
+    mountContainedBusinessRouters(
+      router,
+      dependencies.authenticate,
+      dependencies.businessRouters,
+      containedRoutes
+    );
     router.use('/organizations', dependencies.authenticate, dependencies.organizationRouter);
     router.use('/products', dependencies.authenticate, dependencies.tenantProductsRouter);
-  } else if (dependencies.organizationRouter || dependencies.tenantProductsRouter) {
+    if (dependencies.tenantInventoryRouter) {
+      router.use('/inventory', dependencies.authenticate, dependencies.tenantInventoryRouter);
+    }
+    if (dependencies.tenantSuppliersRouter) {
+      router.use('/suppliers', dependencies.authenticate, dependencies.tenantSuppliersRouter);
+    }
+    if (dependencies.tenantPurchaseOrdersRouter) {
+      router.use(
+        '/purchase-orders',
+        dependencies.authenticate,
+        dependencies.tenantPurchaseOrdersRouter
+      );
+    }
+  } else if (
+    dependencies.organizationRouter ||
+    dependencies.tenantProductsRouter
+  ) {
     throw new Error(
       'Organization onboarding and tenant product routes must be configured together'
+    );
+  } else if (dependencies.tenantInventoryRouter) {
+    throw new Error(
+      'Tenant inventory routes require organization onboarding and tenant product routes'
+    );
+  } else if (dependencies.tenantSuppliersRouter) {
+    throw new Error(
+      'Tenant supplier routes require organization onboarding and tenant product routes'
+    );
+  } else if (dependencies.tenantPurchaseOrdersRouter) {
+    throw new Error(
+      'Tenant purchase order routes require organization onboarding and tenant product routes'
     );
   } else {
     mountContainedBusinessRouters(router, dependencies.authenticate, dependencies.businessRouters);

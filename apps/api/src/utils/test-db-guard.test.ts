@@ -10,7 +10,6 @@ import {
   TEST_DB_DIR,
   DEFAULT_DATABASE_PATH,
   assertCandidateDatabaseIsSafe,
-  deleteTestDatabaseAndSidecars,
 } from './test-db-guard';
 import { deleteFixtureDatabaseAndSidecars } from '../../test-support/test-db-cleanup';
 import { DEFAULT_DATABASE_URL } from '../config/env';
@@ -69,7 +68,8 @@ describe('resolveTestDatabasePath', () => {
 
   it('is independent of the shell current working directory', () => {
     for (const directory of [os.tmpdir(), path.dirname(TEST_DB_DIR), originalCwd]) {
-      withDatabaseUrl('database/test-integration.db', () => {        let previous: string = process.cwd();
+      withDatabaseUrl('database/test-integration.db', () => {
+        const previous = process.cwd();
         try {
           process.chdir(directory);
           assert.equal(resolveTestDatabasePath(), TEST_DB_PATH);

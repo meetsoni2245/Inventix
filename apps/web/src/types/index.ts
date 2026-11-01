@@ -14,6 +14,13 @@ export interface LoginResponse {
   user: User;
 }
 
+export interface OrganizationMembership {
+  organizationId: string;
+  organizationName: string;
+  role: 'Owner' | 'Manager' | 'Staff';
+  status: 'active';
+}
+
 export interface RegisterInput {
   name: string;
   email: string;
@@ -112,6 +119,7 @@ export interface CreateStockEventInput {
 
 export interface Supplier {
   id: string;
+  organizationId: string | null;
   name: string;
   email: string | null;
   phone: string | null;
@@ -129,9 +137,9 @@ export interface CreateSupplierInput {
 
 export interface UpdateSupplierInput {
   name?: string;
-  email?: string;
-  phone?: string;
-  address?: string;
+  email?: string | null;
+  phone?: string | null;
+  address?: string | null;
 }
 
 export interface PurchaseOrder {

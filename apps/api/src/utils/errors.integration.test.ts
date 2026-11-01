@@ -1,59 +1,46 @@
 import { deleteTestDbAndSidecars } from './integration-test-db-cleanup';
 import assert from 'node:assert/strict';
 import { describe, it, beforeEach, before, after } from 'node:test';
-import fs from 'node:fs';
-import path from 'path';
-import { fileURLToPath } from 'node:url';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { eq } from 'drizzle-orm';
 import { ConflictError, NotFoundError } from './errors';
 import * as schema from '../db/schema';
-import { db, sqlite } from '../db';
+import { DRIZZLE_MIGRATIONS_PATH } from '../config/database-path';
 
-
+let db: typeof import('../db').db;
+let sqlite: typeof import('../db').sqlite;
 let productService: typeof import('../modules/products/service');
 let returnService: typeof import('../modules/returns/service');
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const schemaSql = fs.readFileSync(
-  path.resolve(__dirname, '../../drizzle/0000_soft_sabra.sql'),
-  'utf8'
-);
+let inventoryService: typeof import('../modules/inventory/service');
+let stockEventService: typeof import('../modules/stock-events/service');
 
 // Remove any leftover test database BEFORE opening a connection to it, so a
 // connection is never open while the file is deleted or recreated.
 deleteTestDbAndSidecars();
 
-const allTables = [
-  'forecasts',
-  'inventory',
-  'purchase_orders',
-  'replenishments',
-  'returns',
-  'sales',
-  'stock_events',
-  'suppliers',
-  'users',
-  'products',
-];
-
 before(async () => {
-  const [dbModule, productModule, returnModule] = await Promise.all([
+  const [
+    dbModule,
+    productModule,
+    returnModule,
+    inventoryModule,
+    stockEventModule,
+  ] = await Promise.all([
     import('../db'),
     import('../modules/products/service'),
     import('../modules/returns/service'),
+    import('../modules/inventory/service'),
+    import('../modules/stock-events/service'),
   ]);
 
-
+  db = dbModule.db;
+  sqlite = dbModule.sqlite;
   productService = productModule;
   returnService = returnModule;
+  inventoryService = inventoryModule;
+  stockEventService = stockEventModule;
 
-  // Drop all tables idempotently, then create schema in the isolated database.
-  sqlite.exec('PRAGMA foreign_keys = OFF');
-  for (const table of allTables) {
-    sqlite.exec(`DROP TABLE IF EXISTS ${table}`);
-  }
-  sqlite.exec('PRAGMA foreign_keys = ON');
-  sqlite.exec(schemaSql);
+  migrate(db, { migrationsFolder: DRIZZLE_MIGRATIONS_PATH });
 });
 
 after(() => {
@@ -200,7 +187,13 @@ describe('Product uniqueness conflict handling', () => {
   });
 
   it('concurrent duplicate SKU creation returns ConflictError, not 500', async () => {
+    const organizationId = crypto.randomUUID();
+    db.insert(schema.organizations)
+      .values({ id: organizationId, name: 'Concurrent Product Organization' })
+      .run();
+
     const productData = {
+      organizationId,
       name: 'Concurrent Product',
       sku: 'CONCURRENT-SKU',
       unitPriceInCents: 1000,
@@ -490,6 +483,84 @@ describe('Product uniqueness conflict handling', () => {
   });
 });
 
+describe('Stock event inventory consistency', () => {
+  beforeEach(cleanTables);
+
+  it('does not deduct stock that is reserved', async () => {
+    const product = await productService.createProduct({
+      name: 'Reserved Stock Product',
+      sku: 'RESERVED-STOCK-SKU',
+      unitPriceInCents: 1000,
+    });
+    const stock = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    assert.ok(stock);
+    db.update(schema.inventory)
+      .set({ quantity: 10, reservedQuantity: 7 })
+      .where(eq(schema.inventory.id, stock.id))
+      .run();
+
+    await assert.rejects(
+      () =>
+        stockEventService.createStockEvent({
+          productId: product.id,
+          eventType: 'STOCK_OUT',
+          quantity: 5,
+        }),
+      ConflictError
+    );
+
+    const inventoryAfter = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    assert.equal(inventoryAfter?.quantity, 10);
+    assert.equal(inventoryAfter?.reservedQuantity, 7);
+    assert.equal(db.select().from(schema.stockEvents).all().length, 0);
+  });
+});
+
+describe('Inventory reservation consistency', () => {
+  beforeEach(cleanTables);
+
+  it('serializes concurrent quantity and reservation changes', async () => {
+    const product = await productService.createProduct({
+      name: 'Concurrent Inventory Product',
+      sku: 'CONCURRENT-INVENTORY-SKU',
+      unitPriceInCents: 1000,
+    });
+    const stock = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    assert.ok(stock);
+    db.update(schema.inventory)
+      .set({ quantity: 10, reservedQuantity: 0 })
+      .where(eq(schema.inventory.id, stock.id))
+      .run();
+
+    const results = await Promise.allSettled([
+      inventoryService.updateInventory(stock.id, { quantity: 5 }),
+      inventoryService.updateInventory(stock.id, { reservedQuantity: 10 }),
+    ]);
+
+    assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+    assert.equal(results.filter((result) => result.status === 'rejected').length, 1);
+    const inventoryAfter = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.id, stock.id))
+      .get();
+    assert.ok(inventoryAfter);
+    assert.ok(inventoryAfter.reservedQuantity <= inventoryAfter.quantity);
+  });
+});
+
 describe('Return creation transaction safety', () => {
   beforeEach(cleanTables);
 
@@ -555,6 +626,234 @@ describe('Return creation transaction safety', () => {
 
     const returns = db.select().from(schema.returns).all();
     assert.equal(returns.length, 1);
+  });
+
+  it('receiving a pending return updates inventory and creates one RETURN event', async () => {
+    const product = await productService.createProduct({
+      name: 'Receivable Product',
+      sku: 'RECEIVABLE-SKU',
+      unitPriceInCents: 1000,
+    });
+    const created = await returnService.createReturn({
+      productId: product.id,
+      quantity: 3,
+    });
+    const inventoryBefore = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    assert.ok(inventoryBefore);
+
+    const received = await returnService.updateReturn(created.id, { status: 'received' });
+    const inventoryAfter = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    const returnEvents = db
+      .select()
+      .from(schema.stockEvents)
+      .where(eq(schema.stockEvents.eventType, 'RETURN'))
+      .all()
+      .filter((event) => event.productId === product.id);
+
+    assert.equal(received.status, 'received');
+    assert.equal(inventoryAfter?.quantity, inventoryBefore.quantity + 3);
+    assert.equal(returnEvents.length, 1);
+    assert.equal(returnEvents[0].quantity, 3);
+  });
+
+  it('rejects approval transitions and keeps existing terminal statuses terminal', async () => {
+    const product = await productService.createProduct({
+      name: 'Return Decision Product',
+      sku: 'RETURN-DECISION-SKU',
+      unitPriceInCents: 1000,
+    });
+    const pendingApproval = await returnService.createReturn({
+      productId: product.id,
+      quantity: 1,
+    });
+    const pendingRejection = await returnService.createReturn({
+      productId: product.id,
+      quantity: 1,
+    });
+
+    await assert.rejects(
+      () => returnService.updateReturn(pendingApproval.id, { status: 'approved' }),
+      ConflictError
+    );
+    await assert.rejects(
+      () => returnService.updateReturn(pendingRejection.id, { status: 'rejected' }),
+      ConflictError
+    );
+
+    const legacyApprovedReturn = db
+      .insert(schema.returns)
+      .values({ productId: product.id, quantity: 1, status: 'approved' })
+      .returning()
+      .get();
+    const legacyRejectedReturn = db
+      .insert(schema.returns)
+      .values({ productId: product.id, quantity: 1, status: 'rejected' })
+      .returning()
+      .get();
+    assert.ok(legacyApprovedReturn);
+    assert.ok(legacyRejectedReturn);
+
+    await assert.rejects(
+      () => returnService.updateReturn(legacyApprovedReturn.id, { status: 'pending' }),
+      ConflictError
+    );
+    await assert.rejects(
+      () => returnService.updateReturn(legacyApprovedReturn.id, { status: 'received' }),
+      ConflictError
+    );
+    await assert.rejects(
+      () => returnService.updateReturn(legacyRejectedReturn.id, { status: 'pending' }),
+      ConflictError
+    );
+    await assert.rejects(
+      () => returnService.updateReturn(legacyRejectedReturn.id, { status: 'received' }),
+      ConflictError
+    );
+
+    assert.equal((await returnService.getReturnById(pendingApproval.id)).status, 'pending');
+    assert.equal((await returnService.getReturnById(pendingRejection.id)).status, 'pending');
+    assert.equal((await returnService.getReturnById(legacyApprovedReturn.id)).status, 'approved');
+    assert.equal((await returnService.getReturnById(legacyRejectedReturn.id)).status, 'rejected');
+    assert.equal(db.select().from(schema.stockEvents).all().length, 0);
+  });
+
+  it('does not reprocess a received return or alter its inventory and events', async () => {
+    const product = await productService.createProduct({
+      name: 'Received Product',
+      sku: 'RECEIVED-SKU',
+      unitPriceInCents: 1000,
+    });
+    const created = await returnService.createReturn({
+      productId: product.id,
+      quantity: 2,
+    });
+    await returnService.updateReturn(created.id, { status: 'received' });
+
+    const inventoryBefore = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    assert.ok(inventoryBefore);
+    const eventCountBefore = db
+      .select()
+      .from(schema.stockEvents)
+      .where(eq(schema.stockEvents.eventType, 'RETURN'))
+      .all()
+      .filter((event) => event.productId === product.id).length;
+
+    await assert.rejects(
+      () => returnService.updateReturn(created.id, { status: 'pending' }),
+      ConflictError
+    );
+    await assert.rejects(
+      () => returnService.updateReturn(created.id, { status: 'received' }),
+      ConflictError
+    );
+    await assert.rejects(
+      () => returnService.updateReturn(created.id, { quantity: 5 }),
+      ConflictError
+    );
+    await assert.rejects(() => returnService.deleteReturn(created.id), ConflictError);
+
+    const inventoryAfter = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    const returnEventsAfter = db
+      .select()
+      .from(schema.stockEvents)
+      .where(eq(schema.stockEvents.eventType, 'RETURN'))
+      .all()
+      .filter((event) => event.productId === product.id);
+    const returnAfter = await returnService.getReturnById(created.id);
+
+    assert.equal(inventoryAfter?.quantity, inventoryBefore.quantity);
+    assert.equal(returnEventsAfter.length, eventCountBefore);
+    assert.equal(returnAfter.status, 'received');
+    assert.equal(returnAfter.quantity, 2);
+  });
+
+  it('rejects creating a return with a non-pending status', async () => {
+    const product = await productService.createProduct({
+      name: 'Invalid Initial Status Product',
+      sku: 'INVALID-STATUS-SKU',
+      unitPriceInCents: 1000,
+    });
+
+    await assert.rejects(
+      () =>
+        returnService.createReturn({
+          productId: product.id,
+          quantity: 1,
+          status: 'received',
+        }),
+      ConflictError
+    );
+
+    assert.equal(db.select().from(schema.returns).all().length, 0);
+  });
+
+  it('rolls back inventory and RETURN event when final status update fails', async () => {
+    const product = await productService.createProduct({
+      name: 'Rollback Return Product',
+      sku: 'ROLLBACK-RETURN-SKU',
+      unitPriceInCents: 1000,
+    });
+    const created = await returnService.createReturn({
+      productId: product.id,
+      quantity: 4,
+    });
+    const inventoryBefore = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    assert.ok(inventoryBefore);
+
+    sqlite.exec(`
+      CREATE TRIGGER fail_received_return_update
+      BEFORE UPDATE OF status ON returns
+      WHEN NEW.status = 'received'
+      BEGIN
+        SELECT RAISE(ABORT, 'simulated return status update failure');
+      END;
+    `);
+
+    try {
+      await assert.rejects(
+        () => returnService.updateReturn(created.id, { status: 'received' }),
+        /simulated return status update failure/
+      );
+    } finally {
+      sqlite.exec('DROP TRIGGER IF EXISTS fail_received_return_update');
+    }
+
+    const inventoryAfter = db
+      .select()
+      .from(schema.inventory)
+      .where(eq(schema.inventory.productId, product.id))
+      .get();
+    const returnEvents = db
+      .select()
+      .from(schema.stockEvents)
+      .where(eq(schema.stockEvents.eventType, 'RETURN'))
+      .all()
+      .filter((event) => event.productId === product.id);
+    const returnAfter = await returnService.getReturnById(created.id);
+
+    assert.equal(inventoryAfter?.quantity, inventoryBefore.quantity);
+    assert.equal(returnEvents.length, 0);
+    assert.equal(returnAfter.status, 'pending');
   });
 
   it('sqlite transaction rollback prevents partial changes on mid-transaction failure', async () => {

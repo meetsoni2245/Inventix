@@ -12,7 +12,9 @@ function context(organizationId: string, userId: string): OrganizationAccessCont
   return { organizationId, userId, role: 'Staff' };
 }
 
-function createSyntheticProductStore(database: Database.Database): OrganizationProductPersistence {
+export function createSyntheticProductStore(
+  database: Database.Database
+): OrganizationProductPersistence {
   database.exec(`
     CREATE TABLE synthetic_products (
       id TEXT PRIMARY KEY,

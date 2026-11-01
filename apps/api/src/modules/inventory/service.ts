@@ -1,5 +1,8 @@
 // TODO: Inventory service
+import { eq } from 'drizzle-orm';
+import { db, sqlite } from '../../db';
 import type { Inventory, NewInventory } from '../../db/schema';
+import { inventory } from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../utils/errors';
 import * as repository from './repository';
 import { resolveInventoryQuantities } from './stock-levels';
@@ -44,15 +47,32 @@ export async function createInventory(data: NewInventory): Promise<Inventory> {
 }
 
 export async function updateInventory(id: string, data: Partial<NewInventory>): Promise<Inventory> {
-  const existing = await repository.findById(id);
+  let updatedItem: Inventory | undefined;
 
-  if (!existing) {
-    throw new NotFoundError(`Inventory with ID '${id}' not found`);
-  }
+  const transaction = sqlite.transaction(() => {
+    const existing = db.select().from(inventory).where(eq(inventory.id, id)).get();
 
-  resolveInventoryQuantities(existing, data);
+    if (!existing) {
+      throw new NotFoundError(`Inventory with ID '${id}' not found`);
+    }
 
-  return repository.update(id, data) as Promise<Inventory>;
+    resolveInventoryQuantities(existing, data);
+
+    updatedItem = db
+      .update(inventory)
+      .set(data)
+      .where(eq(inventory.id, id))
+      .returning()
+      .get();
+
+    if (!updatedItem) {
+      throw new NotFoundError(`Inventory with ID '${id}' not found`);
+    }
+  });
+
+  transaction.immediate();
+
+  return updatedItem!;
 }
 
 export async function deleteInventory(id: string): Promise<Inventory> {

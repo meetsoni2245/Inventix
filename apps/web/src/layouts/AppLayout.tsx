@@ -12,7 +12,7 @@ export function AppLayout() {
   return (
     <div className="app-shell">
       <Sidebar />
-      <div>
+      <div className="app-main">
         <Header />
         <PageContainer>
           <Outlet />

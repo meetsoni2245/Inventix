@@ -1,34 +1,61 @@
-import { apiFetch } from '../../lib/api';
+import { tenantApiFetch } from '../../lib/api';
 import type { CreateInventoryInput, InventoryItem, UpdateInventoryInput } from '../../types';
 
-export async function getInventory(): Promise<InventoryItem[]> {
-  return apiFetch<InventoryItem[]>('/api/inventory');
+export async function getInventory(organizationId: string): Promise<InventoryItem[]> {
+  return tenantApiFetch<InventoryItem[]>('/api/inventory', organizationId);
 }
 
-export async function getInventoryById(id: string): Promise<InventoryItem> {
-  return apiFetch<InventoryItem>(`/api/inventory/${encodeURIComponent(id)}`);
+export async function getInventoryById(
+  organizationId: string,
+  id: string
+): Promise<InventoryItem> {
+  return tenantApiFetch<InventoryItem>(
+    `/api/inventory/${encodeURIComponent(id)}`,
+    organizationId
+  );
 }
 
-export async function getInventoryByProductId(productId: string): Promise<InventoryItem> {
-  return apiFetch<InventoryItem>(`/api/inventory/product/${encodeURIComponent(productId)}`);
+export async function getInventoryByProductId(
+  organizationId: string,
+  productId: string
+): Promise<InventoryItem> {
+  return tenantApiFetch<InventoryItem>(
+    `/api/inventory/product/${encodeURIComponent(productId)}`,
+    organizationId
+  );
 }
 
-export async function createInventory(input: CreateInventoryInput): Promise<InventoryItem> {
-  return apiFetch<InventoryItem>('/api/inventory', {
+export async function createInventory(
+  organizationId: string,
+  input: CreateInventoryInput
+): Promise<InventoryItem> {
+  return tenantApiFetch<InventoryItem>('/api/inventory', organizationId, {
     method: 'POST',
     body: JSON.stringify(input),
   });
 }
 
-export async function updateInventory(id: string, input: UpdateInventoryInput): Promise<InventoryItem> {
-  return apiFetch<InventoryItem>(`/api/inventory/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    body: JSON.stringify(input),
-  });
+export async function updateInventory(
+  organizationId: string,
+  id: string,
+  input: UpdateInventoryInput
+): Promise<InventoryItem> {
+  return tenantApiFetch<InventoryItem>(
+    `/api/inventory/${encodeURIComponent(id)}`,
+    organizationId,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(input),
+    }
+  );
 }
 
-export async function deleteInventory(id: string): Promise<InventoryItem> {
-  return apiFetch<InventoryItem>(`/api/inventory/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
+export async function deleteInventory(organizationId: string, id: string): Promise<InventoryItem> {
+  return tenantApiFetch<InventoryItem>(
+    `/api/inventory/${encodeURIComponent(id)}`,
+    organizationId,
+    {
+      method: 'DELETE',
+    }
+  );
 }

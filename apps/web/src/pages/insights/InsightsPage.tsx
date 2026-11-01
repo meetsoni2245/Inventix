@@ -1,5 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError, apiFetch } from '../../lib/api';
+import { getProducts } from '../../services/api/products';
+import { useOrganization } from '../../features/organization/OrganizationContext';
+import {
+  getOrganizationContextMessage,
+  canLoadTenantDashboard,
+} from '../../features/organization/selection';
+import {
+  getVisibleOrganizationProductsState,
+  isCurrentInsightsRequest,
+  requestOrganizationProducts,
+  type OrganizationProductsState,
+} from './insights-state';
 
 interface Product {
   id: string;
@@ -201,66 +213,198 @@ function getStatusBadge(status: string) {
 }
 
 export function InsightsPage() {
-  const [products, setProducts] = useState<Product[]>([]);
+  const {
+    selectedOrganization,
+    status: organizationStatus,
+    refreshOrganizations,
+  } = useOrganization();
+  const organizationId = selectedOrganization?.organizationId ?? null;
+  const [productsState, setProductsState] =
+    useState<OrganizationProductsState<Product> | null>(null);
   const [productId, setProductId] = useState('');
   const [kind, setKind] = useState<InsightKind>('forecast');
   const [loading, setLoading] = useState(false);
-  const [loadingProducts, setLoadingProducts] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<Record<string, unknown> | null>(null);
-  const [activeKind, setActiveKind] = useState<InsightKind | null>(null);
+  const [error, setError] = useState<{
+    organizationId: string;
+    productId: string;
+    message: string;
+  } | null>(null);
+  const [analysis, setAnalysis] = useState<{
+    organizationId: string;
+    productId: string;
+    kind: InsightKind;
+    result: Record<string, unknown>;
+  } | null>(null);
+  const [productLoadAttempt, setProductLoadAttempt] = useState(0);
+  const productRequestIdRef = useRef(0);
+  const analysisRequestIdRef = useRef(0);
+  const refreshedOrganizationIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    apiFetch<Product[]>('/api/products')
+    const requestId = ++productRequestIdRef.current;
+    analysisRequestIdRef.current += 1;
+    setAnalysis(null);
+    setError(null);
+    setLoading(false);
+
+    const request = requestOrganizationProducts(
+      organizationStatus,
+      organizationId,
+      getProducts,
+    );
+    if (!request || !organizationId) {
+      setProductsState(null);
+      return () => {
+        cancelled = true;
+        if (isCurrentInsightsRequest(requestId, productRequestIdRef.current)) {
+          productRequestIdRef.current += 1;
+        }
+      };
+    }
+    const requestedOrganizationId = organizationId;
+
+    setProductsState({
+      organizationId: requestedOrganizationId,
+      products: [],
+      isLoading: true,
+      error: null,
+    });
+    request
       .then((items) => {
-        if (cancelled) return;
-        setProducts(items);
-        if (items[0]) setProductId(items[0].id);
+        if (
+          cancelled ||
+          !isCurrentInsightsRequest(requestId, productRequestIdRef.current)
+        ) return;
+        setProductsState({
+          organizationId: requestedOrganizationId,
+          products: items,
+          isLoading: false,
+          error: null,
+        });
+        setProductId((currentProductId) =>
+          items.some((item) => item.id === currentProductId)
+            ? currentProductId
+            : items[0]?.id ?? '',
+        );
       })
       .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to load products');
+        if (
+          cancelled ||
+          !isCurrentInsightsRequest(requestId, productRequestIdRef.current)
+        ) return;
+        const unauthorized =
+          err instanceof ApiError && err.status === 401;
+        const organizationMissing =
+          err instanceof ApiError &&
+          err.status === 404 &&
+          err.message === 'Organization not found';
+        setProductsState({
+          organizationId: requestedOrganizationId,
+          products: [],
+          isLoading: false,
+          error: unauthorized
+            ? 'Your session is no longer authorized. Sign in again to continue.'
+            : err instanceof Error
+              ? err.message
+              : 'Products could not be loaded.',
+        });
+        if (
+          (unauthorized || organizationMissing) &&
+          refreshedOrganizationIdRef.current !== requestedOrganizationId
+        ) {
+          refreshedOrganizationIdRef.current = requestedOrganizationId;
+          void refreshOrganizations();
         }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingProducts(false);
       });
     return () => {
       cancelled = true;
+      if (isCurrentInsightsRequest(requestId, productRequestIdRef.current)) {
+        productRequestIdRef.current += 1;
+      }
     };
-  }, []);
+  }, [organizationId, organizationStatus, productLoadAttempt, refreshOrganizations]);
+
+  const visibleProductsState = getVisibleOrganizationProductsState(
+    productsState,
+    organizationStatus,
+    organizationId,
+  );
+  const products = visibleProductsState?.products ?? [];
+  const loadingProducts =
+    canLoadTenantDashboard(organizationStatus, organizationId) &&
+    (!visibleProductsState || visibleProductsState.isLoading);
+  const organizationMessage = getOrganizationContextMessage(organizationStatus);
+  const productSelectionAvailable =
+    visibleProductsState !== null &&
+    !visibleProductsState.isLoading &&
+    visibleProductsState.error === null &&
+    products.some((product) => product.id === productId);
+  const visibleAnalysis =
+    canLoadTenantDashboard(organizationStatus, organizationId) &&
+    analysis?.organizationId === organizationId &&
+    analysis.productId === productId
+      ? analysis
+      : null;
+  const visibleError =
+    canLoadTenantDashboard(organizationStatus, organizationId) &&
+    error?.organizationId === organizationId &&
+    error.productId === productId
+      ? error.message
+      : null;
 
   async function runInsight() {
-    if (!productId) {
-      setError('Select a product first.');
+    if (!organizationId || !productSelectionAvailable) {
       return;
     }
 
+    const requestId = ++analysisRequestIdRef.current;
+    const requestedOrganizationId = organizationId;
+    const requestedProductId = productId;
+    const requestedKind = kind;
     setLoading(true);
     setError(null);
-    setResult(null);
-    setActiveKind(null);
+    setAnalysis(null);
 
     try {
-      const data = await apiFetch<Record<string, unknown>>(`/api/ai/${kind}/${productId}`, {
-        method: 'POST',
-        body: JSON.stringify({}),
+      const data = await apiFetch<Record<string, unknown>>(
+        `/api/ai/${requestedKind}/${encodeURIComponent(requestedProductId)}`,
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        },
+      );
+      if (!isCurrentInsightsRequest(requestId, analysisRequestIdRef.current)) return;
+      setAnalysis({
+        organizationId: requestedOrganizationId,
+        productId: requestedProductId,
+        kind: requestedKind,
+        result: data,
       });
-      setResult(data);
-      setActiveKind(kind);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 502) {
-        setError('AI service is unavailable. Insights cannot be generated until it is running.');
-      } else {
-        setError(err instanceof Error ? err.message : 'Request failed');
-      }
+      if (!isCurrentInsightsRequest(requestId, analysisRequestIdRef.current)) return;
+      setError({
+        organizationId: requestedOrganizationId,
+        productId: requestedProductId,
+        message:
+          err instanceof ApiError && err.status === 503
+            ? 'AI analysis is not enabled for this workspace yet.'
+            : err instanceof ApiError && err.status === 502
+              ? 'AI service is unavailable. Insights cannot be generated until it is running.'
+              : err instanceof Error
+                ? err.message
+                : 'Request failed',
+      });
     } finally {
-      setLoading(false);
+      if (isCurrentInsightsRequest(requestId, analysisRequestIdRef.current)) {
+        setLoading(false);
+      }
     }
   }
 
   const selectedProduct = products.find((p) => p.id === productId);
+  const result = visibleAnalysis?.result ?? null;
+  const activeKind = visibleAnalysis?.kind ?? null;
   const empty = activeKind && result ? emptyMessage(activeKind, result) : null;
 
   return (
@@ -283,10 +427,25 @@ export function InsightsPage() {
           </div>
         </div>
 
-        {loadingProducts ? (
-          <p className="muted">Loading catalog products…</p>
+        {organizationMessage ? (
+          <p className="muted" role={organizationStatus === 'unauthorized' ? 'alert' : 'status'}>
+            {organizationMessage}
+          </p>
+        ) : loadingProducts ? (
+          <p className="muted" role="status">Loading catalog products…</p>
+        ) : visibleProductsState?.error ? (
+          <div role="alert">
+            <p className="error">{visibleProductsState.error}</p>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setProductLoadAttempt((attempt) => attempt + 1)}
+            >
+              Retry
+            </button>
+          </div>
         ) : products.length === 0 ? (
-          <p className="muted">No products found. Add a product before requesting insights.</p>
+          <p className="muted">No products are available for this organization.</p>
         ) : (
           <div className="insights-controls">
             <div className="control-group">
@@ -297,8 +456,7 @@ export function InsightsPage() {
                 disabled={loading}
                 onChange={(event) => {
                   setProductId(event.target.value);
-                  setResult(null);
-                  setActiveKind(null);
+                  setAnalysis(null);
                   setError(null);
                 }}
               >
@@ -318,8 +476,7 @@ export function InsightsPage() {
                 disabled={loading}
                 onChange={(event) => {
                   setKind(event.target.value as InsightKind);
-                  setResult(null);
-                  setActiveKind(null);
+                  setAnalysis(null);
                   setError(null);
                 }}
               >
@@ -333,7 +490,11 @@ export function InsightsPage() {
               type="button"
               className="btn-primary"
               onClick={runInsight}
-              disabled={loading || !productId}
+              disabled={
+                loading ||
+                !canLoadTenantDashboard(organizationStatus, organizationId) ||
+                !productSelectionAvailable
+              }
             >
               {loading ? (
                 <>
@@ -347,7 +508,7 @@ export function InsightsPage() {
           </div>
         )}
 
-        {error ? <p className="error" style={{ marginTop: '0.75rem' }}>{error}</p> : null}
+        {visibleError ? <p className="error" role="alert" style={{ marginTop: '0.75rem' }}>{visibleError}</p> : null}
       </div>
 
       {loading ? (
