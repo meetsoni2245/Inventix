@@ -1,7 +1,7 @@
 // TODO: Stock-events repository
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../../db';
-import { stockEvents, type NewStockEvent, type StockEvent } from '../../db/schema';
+import { products, stockEvents, type NewStockEvent, type StockEvent } from '../../db/schema';
 
 export async function findAll(): Promise<StockEvent[]> {
   return db.select().from(stockEvents);
@@ -15,6 +15,19 @@ export async function findById(id: string): Promise<StockEvent | undefined> {
 
 export async function findByProductId(productId: string): Promise<StockEvent[]> {
   return db.select().from(stockEvents).where(eq(stockEvents.productId, productId));
+}
+
+export async function findByProductIdForOrganization(
+  productId: string,
+  organizationId: string
+): Promise<StockEvent[]> {
+  const rows = await db
+    .select({ stockEvent: stockEvents })
+    .from(stockEvents)
+    .innerJoin(products, eq(stockEvents.productId, products.id))
+    .where(and(eq(stockEvents.productId, productId), eq(products.organizationId, organizationId)));
+
+  return rows.map(({ stockEvent }) => stockEvent);
 }
 
 export async function create(data: NewStockEvent): Promise<StockEvent> {

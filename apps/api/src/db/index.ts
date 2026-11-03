@@ -33,5 +33,10 @@ if (dbDir && dbDir !== '.' && !fs.existsSync(dbDir)) {
 }
 
 export const sqlite = new Database(dbPath);
+console.log('[DB DIAGNOSTIC]', {
+  databasePath: path.resolve(dbPath),
+  nodeEnv: process.env.NODE_ENV,
+  databaseUrlConfigured: process.env.DATABASE_URL !== undefined,
+});
 sqlite.pragma('foreign_keys = ON');
 export const db = drizzle(sqlite, { schema });

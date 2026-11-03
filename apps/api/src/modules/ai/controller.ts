@@ -6,6 +6,7 @@
  */
 import type { NextFunction, Request, Response } from 'express';
 import * as service from './service';
+import type { OrganizationRequest } from '../../middleware/organization-context';
 import {
   forecastRequestSchema,
   productIdParamSchema,
@@ -17,6 +18,14 @@ function parseProductId(req: Request): string {
   return productIdParamSchema.parse(String(req.params.productId));
 }
 
+function getOrganizationContext(req: Request): { organizationId: string } {
+  const organization = (req as OrganizationRequest).organization;
+  if (!organization) {
+    throw new Error('Organization context is required');
+  }
+  return organization;
+}
+
 export async function getProductForecast(
   req: Request,
   res: Response,
@@ -25,7 +34,12 @@ export async function getProductForecast(
   try {
     const productId = parseProductId(req);
     const input = forecastRequestSchema.parse(req.body ?? {});
-    const result = await service.forecastProduct(productId, input);
+    const organization = getOrganizationContext(req);
+    const result = await service.forecastProduct(
+      productId,
+      input,
+      organization.organizationId
+    );
     res.status(200).json(result);
   } catch (error) {
     next(error);
@@ -40,7 +54,12 @@ export async function getProductStockout(
   try {
     const productId = parseProductId(req);
     const input = stockoutRequestSchema.parse(req.body ?? {});
-    const result = await service.analyzeStockout(productId, input);
+    const organization = getOrganizationContext(req);
+    const result = await service.analyzeStockout(
+      productId,
+      input,
+      organization.organizationId
+    );
     res.status(200).json(result);
   } catch (error) {
     next(error);
@@ -55,7 +74,12 @@ export async function getProductReplenishment(
   try {
     const productId = parseProductId(req);
     const input = replenishmentRequestSchema.parse(req.body ?? {});
-    const result = await service.recommendReplenishment(productId, input);
+    const organization = getOrganizationContext(req);
+    const result = await service.recommendReplenishment(
+      productId,
+      input,
+      organization.organizationId
+    );
     res.status(200).json(result);
   } catch (error) {
     next(error);

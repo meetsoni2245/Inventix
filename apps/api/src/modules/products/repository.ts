@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../../db';
 import { products, type NewProduct, type Product } from '../../db/schema';
 
@@ -8,6 +8,17 @@ export async function findAll(): Promise<Product[]> {
 
 export async function findById(id: string): Promise<Product | undefined> {
   const [product] = await db.select().from(products).where(eq(products.id, id));
+  return product;
+}
+
+export async function findByIdForOrganization(
+  id: string,
+  organizationId: string
+): Promise<Product | undefined> {
+  const [product] = await db
+    .select()
+    .from(products)
+    .where(and(eq(products.id, id), eq(products.organizationId, organizationId)));
   return product;
 }
 

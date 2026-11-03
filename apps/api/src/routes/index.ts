@@ -70,12 +70,13 @@ export default createApiRouter({
     createRequireSupplierTenantSchema(sqlite)
   ),
   tenantPurchaseOrdersRouter: createTenantPurchaseOrderRouter(
-  createRequireOrganizationContext(sqlite),
-  // Keep the tenant schema readiness guard.
-  // We need to import its factory too.
-  createRequirePurchaseOrderTenantSchema(sqlite),
-  purchaseOrderService
-),
+    createRequireOrganizationContext(sqlite),
+    // Keep the tenant schema readiness guard.
+    // We need to import its factory too.
+    createRequirePurchaseOrderTenantSchema(sqlite),
+    purchaseOrderService
+  ),
+  tenantSalesRouter: salesRouter,
   authRouter,
   usersRouter,
 });

@@ -1,20 +1,32 @@
-import { apiFetch } from '../../lib/api';
+import { tenantApiFetch } from '../../lib/api';
 import type { CreateSaleInput, Sale } from '../../types';
 
-export async function getSales(): Promise<Sale[]> {
-  return apiFetch<Sale[]>('/api/sales');
+// All sales endpoints are tenant‑aware and require the selected organization ID.
+// The UI supplies the organization ID via the OrganizationContext hook.
+
+export async function getSales(organizationId: string): Promise<Sale[]> {
+  return tenantApiFetch<Sale[]>('/api/sales', organizationId);
 }
 
-export async function getSaleById(id: string): Promise<Sale> {
-  return apiFetch<Sale>(`/api/sales/${encodeURIComponent(id)}`);
+export async function getSaleById(organizationId: string, id: string): Promise<Sale> {
+  return tenantApiFetch<Sale>(`/api/sales/${encodeURIComponent(id)}`, organizationId);
 }
 
-export async function getSalesByProductId(productId: string): Promise<Sale[]> {
-  return apiFetch<Sale[]>(`/api/sales/product/${encodeURIComponent(productId)}`);
+export async function getSalesByProductId(
+  organizationId: string,
+  productId: string
+): Promise<Sale[]> {
+  return tenantApiFetch<Sale[]>(
+    `/api/sales/product/${encodeURIComponent(productId)}`,
+    organizationId
+  );
 }
 
-export async function createSale(input: CreateSaleInput): Promise<Sale> {
-  return apiFetch<Sale>('/api/sales', {
+export async function createSale(
+  organizationId: string,
+  input: CreateSaleInput
+): Promise<Sale> {
+  return tenantApiFetch<Sale>('/api/sales', organizationId, {
     method: 'POST',
     body: JSON.stringify(input),
   });

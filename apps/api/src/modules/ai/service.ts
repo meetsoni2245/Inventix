@@ -11,20 +11,23 @@ import type {
   StockoutRequestInput,
 } from './schema';
 
-async function requireProduct(productId: string): Promise<void> {
-  const product = await productsRepo.findById(productId);
+async function requireProduct(productId: string, organizationId: string): Promise<void> {
+  const product = await productsRepo.findByIdForOrganization(productId, organizationId);
   if (!product) {
     throw new NotFoundError(`Product with ID '${productId}' not found`);
   }
 }
 
-async function loadProductContext(productId: string) {
-  await requireProduct(productId);
+export async function loadProductContext(
+  productId: string,
+  organizationId: string
+) {
+  await requireProduct(productId, organizationId);
 
   const [sales, stockEvents, inventoryRecord] = await Promise.all([
-    salesRepo.findByProductId(productId),
-    stockEventsRepo.findByProductId(productId),
-    inventoryRepo.findByProductId(productId),
+    salesRepo.findByProductId(productId, organizationId),
+    stockEventsRepo.findByProductIdForOrganization(productId, organizationId),
+    inventoryRepo.findByProductIdForOrganization(productId, organizationId),
   ]);
 
   return {
@@ -34,8 +37,12 @@ async function loadProductContext(productId: string) {
   };
 }
 
-export async function forecastProduct(productId: string, input: ForecastRequestInput) {
-  const { sales } = await loadProductContext(productId);
+export async function forecastProduct(
+  productId: string,
+  input: ForecastRequestInput,
+  organizationId: string
+) {
+  const { sales } = await loadProductContext(productId, organizationId);
 
   return callAiService({
     path: '/forecast',
@@ -50,8 +57,15 @@ export async function forecastProduct(productId: string, input: ForecastRequestI
   });
 }
 
-export async function analyzeStockout(productId: string, input: StockoutRequestInput) {
-  const { sales, stockEvents, inventorySnapshots } = await loadProductContext(productId);
+export async function analyzeStockout(
+  productId: string,
+  input: StockoutRequestInput,
+  organizationId: string
+) {
+  const { sales, stockEvents, inventorySnapshots } = await loadProductContext(
+    productId,
+    organizationId
+  );
 
   return callAiService({
     path: '/stockout',
@@ -66,9 +80,13 @@ export async function analyzeStockout(productId: string, input: StockoutRequestI
 
 export async function recommendReplenishment(
   productId: string,
-  input: ReplenishmentRequestInput
+  input: ReplenishmentRequestInput,
+  organizationId: string
 ) {
-  const { sales, stockEvents, inventorySnapshots } = await loadProductContext(productId);
+  const { sales, stockEvents, inventorySnapshots } = await loadProductContext(
+    productId,
+    organizationId
+  );
 
   // Advisory only: never persist recommendations or mutate inventory / purchase orders.
   return callAiService({

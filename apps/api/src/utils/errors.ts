@@ -36,6 +36,13 @@ export class ConflictError extends AppError {
   }
 }
 
+export class BadRequestError extends AppError {
+  constructor(message: string = 'Bad request') {
+    super(message, 400);
+    this.name = 'BadRequestError';
+  }
+}
+
 export function isProductColumnConflict(
   message: string,
   targetColumn: 'sku' | 'barcode'

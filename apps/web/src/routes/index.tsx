@@ -7,6 +7,7 @@ import InsightsPage from '../pages/insights/InsightsPage';
 import ProductsPage from '../pages/products/ProductsPage';
 import InventoryPage from '../pages/inventory/InventoryPage';
 import SuppliersPage from '../pages/suppliers/SuppliersPage';
+import SalesPage from '../pages/sales/SalesPage';
 
 export const router = createBrowserRouter([
   {
@@ -39,6 +40,10 @@ export const router = createBrowserRouter([
       {
         path: '/suppliers',
         element: <SuppliersPage />,
+      },
+      {
+        path: '/sales',
+        element: <SalesPage />,
       },
       {
         path: '/insights',

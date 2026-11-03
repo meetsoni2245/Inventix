@@ -204,7 +204,7 @@ button:disabled {
 
 .page {
   min-width: 0;
-  padding: 0;
+  padding: 24px;
   background: linear-gradient(120deg, #f3f6fc 0%, #f6f8fc 100%);
 }
 
@@ -700,7 +700,7 @@ button:disabled {
   border-bottom: 1px solid #edf0f5;
 }
 
-.snapshot-row > div {
+.snapshot-row>div {
   min-width: 0;
 }
 
@@ -1029,7 +1029,7 @@ button:disabled {
   font-size: 13px;
 }
 
-.products-page > .card {
+.products-page>.card {
   padding: 18px;
 }
 
@@ -1426,8 +1426,7 @@ button:disabled {
   .login-content {
     min-height: 100vh;
     min-height: 100svh;
-    padding: max(1.5rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right))
-      max(1.5rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
+    padding: max(1.5rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left));
   }
 
   .login-card {
@@ -1646,13 +1645,13 @@ button:disabled {
   min-width: 0;
 }
 
-.register-field > label {
+.register-field>label {
   font-size: 14px;
   font-weight: 600;
   color: #111b31;
 }
 
-.register-field > input,
+.register-field>input,
 .register-password-input input {
   width: 100%;
   height: 49px;
@@ -1671,7 +1670,7 @@ button:disabled {
   color: #98a3b7;
 }
 
-.register-field > input:focus,
+.register-field>input:focus,
 .register-password-input:focus-within {
   border-color: #3774f5;
   box-shadow: 0 0 0 3px #3774f51c;

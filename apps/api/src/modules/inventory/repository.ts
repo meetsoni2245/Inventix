@@ -1,7 +1,7 @@
 // TODO: Inventory repository
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '../../db';
-import { inventory, type Inventory, type NewInventory } from '../../db/schema';
+import { inventory, products, type Inventory, type NewInventory } from '../../db/schema';
 
 export async function findAll(): Promise<Inventory[]> {
   return db.select().from(inventory);
@@ -17,6 +17,19 @@ export async function findByProductId(productId: string): Promise<Inventory | un
   const [item] = await db.select().from(inventory).where(eq(inventory.productId, productId));
 
   return item;
+}
+
+export async function findByProductIdForOrganization(
+  productId: string,
+  organizationId: string
+): Promise<Inventory | undefined> {
+  const [row] = await db
+    .select({ inventory })
+    .from(inventory)
+    .innerJoin(products, eq(inventory.productId, products.id))
+    .where(and(eq(inventory.productId, productId), eq(products.organizationId, organizationId)));
+
+  return row?.inventory;
 }
 
 export async function create(data: NewInventory): Promise<Inventory> {

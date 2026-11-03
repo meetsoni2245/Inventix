@@ -15,7 +15,7 @@ export function Sidebar() {
     { label: 'Dashboard', to: '/dashboard', enabled: true },
     { label: 'Products', to: '/products', enabled: true },
     { label: 'Inventory', to: '/inventory', enabled: true },
-    { label: 'Sales', to: '/sales', enabled: false },
+    { label: 'Sales', to: '/sales', enabled: true },
     { label: 'Suppliers', to: '/suppliers', enabled: true },
     { label: 'Returns', to: '/returns', enabled: false },
     { label: 'AI Insights', to: '/insights', enabled: true },

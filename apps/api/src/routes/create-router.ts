@@ -13,6 +13,7 @@ export interface ApiRouteDependencies {
   tenantInventoryRouter?: Router;
   tenantSuppliersRouter?: Router;
   tenantPurchaseOrdersRouter?: Router;
+  tenantSalesRouter?: Router;
   authRouter: Router;
   usersRouter: Router;
 }
@@ -21,7 +22,10 @@ export function createApiRouter(dependencies: ApiRouteDependencies): Router {
   const router = Router();
 
   if (dependencies.organizationRouter && dependencies.tenantProductsRouter) {
-    const containedRoutes: BusinessRouterExclusion[] = ['products'];
+    const containedRoutes: BusinessRouterExclusion[] = ['products',];
+    if (dependencies.tenantSalesRouter) {
+      containedRoutes.push('sales');
+    }
     if (dependencies.tenantInventoryRouter) {
       containedRoutes.push('inventory');
     }
@@ -52,13 +56,23 @@ export function createApiRouter(dependencies: ApiRouteDependencies): Router {
         dependencies.tenantPurchaseOrdersRouter
       );
     }
+    if (dependencies.tenantSalesRouter) {
+      router.use(
+        '/sales',
+        dependencies.authenticate,
+        dependencies.tenantSalesRouter
+      );
+    }
+
   } else if (
     dependencies.organizationRouter ||
-    dependencies.tenantProductsRouter
+    dependencies.tenantProductsRouter ||
+    dependencies.tenantSalesRouter
   ) {
     throw new Error(
-      'Organization onboarding and tenant product routes must be configured together'
+      'Organization onboarding, tenant product routes, and tenant sales routes must be configured together'
     );
+
   } else if (dependencies.tenantInventoryRouter) {
     throw new Error(
       'Tenant inventory routes require organization onboarding and tenant product routes'

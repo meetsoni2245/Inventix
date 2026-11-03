@@ -144,6 +144,29 @@ interface ReplenishmentResponse {
   notes?: string[];
 }
 
+
+function NotesCard({
+  title,
+  notes,
+}: {
+  title: string;
+  notes?: string[];
+}) {
+  if (!notes?.length) return null;
+
+  return (
+    <div className="notes-card">
+      <h4>{title}</h4>
+      <ul className="notes-list">
+        {notes.map((note, index) => (
+          <li key={index}>{note}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+
 function emptyMessage(kind: InsightKind, result: Record<string, unknown> | null): string | null {
   if (!result) return null;
   const count = Number(result.productCount ?? 0);
@@ -342,14 +365,14 @@ export function InsightsPage() {
     products.some((product) => product.id === productId);
   const visibleAnalysis =
     canLoadTenantDashboard(organizationStatus, organizationId) &&
-    analysis?.organizationId === organizationId &&
-    analysis.productId === productId
+      analysis?.organizationId === organizationId &&
+      analysis.productId === productId
       ? analysis
       : null;
   const visibleError =
     canLoadTenantDashboard(organizationStatus, organizationId) &&
-    error?.organizationId === organizationId &&
-    error.productId === productId
+      error?.organizationId === organizationId &&
+      error.productId === productId
       ? error.message
       : null;
 
@@ -703,16 +726,10 @@ function ForecastSection({
         </div>
       ) : null}
 
-      {forecast.notes && forecast.notes.length > 0 ? (
-        <div className="notes-card">
-          <h4>Methodology & Stockout Disclosures</h4>
-          <ul className="notes-list">
-            {forecast.notes.map((note, index) => (
-              <li key={index}>{note}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <NotesCard
+        title="Methodology & Stockout Disclosures"
+        notes={forecast.notes}
+      />
     </div>
   );
 }
@@ -808,13 +825,12 @@ function StockoutSection({
                     <td>{period.durationDays} day(s)</td>
                     <td>
                       <span
-                        className={`badge ${
-                          period.classification === 'confirmed_stockout'
+                        className={`badge ${period.classification === 'confirmed_stockout'
                             ? 'badge-red'
                             : period.classification === 'suspected_stockout'
-                            ? 'badge-amber'
-                            : 'badge-gray'
-                        }`}
+                              ? 'badge-amber'
+                              : 'badge-gray'
+                          }`}
                       >
                         {period.classification.replace(/_/g, ' ')}
                       </span>
@@ -838,16 +854,10 @@ function StockoutSection({
         </div>
       ) : null}
 
-      {data.notes && data.notes.length > 0 ? (
-        <div className="notes-card">
-          <h4>Ledger Reconstruction & Architectural Disclosures</h4>
-          <ul className="notes-list">
-            {data.notes.map((note, index) => (
-              <li key={index}>{note}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <NotesCard
+        title="Ledger Reconstruction & Architectural Disclosures"
+        notes={data.notes}
+      />
     </div>
   );
 }
@@ -979,16 +989,10 @@ function ReplenishmentSection({
         </div>
       ) : null}
 
-      {data.notes && data.notes.length > 0 ? (
-        <div className="notes-card">
-          <h4>Advisory Policies & Planning Notices</h4>
-          <ul className="notes-list">
-            {data.notes.map((note, index) => (
-              <li key={index}>{note}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <NotesCard
+        title="Advisory Policies & Planning Notices"
+        notes={data.notes}
+      />
     </div>
   );
 }
