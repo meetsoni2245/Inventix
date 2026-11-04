@@ -34,6 +34,11 @@ services:
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be provided and contain at least 32 characters in production}
       - JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-8h}
       - AI_SERVICE_URL=http://ai-service:8000
+      - AI_REQUEST_TIMEOUT_MS=${AI_REQUEST_TIMEOUT_MS:-30000}
+      - AI_RATE_LIMIT_WINDOW_MS=${AI_RATE_LIMIT_WINDOW_MS:-60000}
+      - AI_USER_REQUESTS_PER_WINDOW=${AI_USER_REQUESTS_PER_WINDOW:-30}
+      - AI_ORGANIZATION_REQUESTS_PER_WINDOW=${AI_ORGANIZATION_REQUESTS_PER_WINDOW:-120}
+      - AI_ORGANIZATION_CONCURRENT_REQUESTS=${AI_ORGANIZATION_CONCURRENT_REQUESTS:-4}
     volumes:
       # Mount SQLite database directory from host for persistence
       - ./database:/app/database:rw
@@ -58,7 +63,15 @@ services:
     ports:
       - "${WEB_PORT:-80}:80"
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:80/"]
+      test:
+        [
+          "CMD",
+          "wget",
+          "--no-verbose",
+          "--tries=1",
+          "--spider",
+          "http://127.0.0.1:80/",
+        ]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -69,4 +82,3 @@ services:
 networks:
   internal-net:
     driver: bridge
-

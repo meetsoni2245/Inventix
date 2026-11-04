@@ -75,7 +75,10 @@ export async function loginUser(
       email: user.email,
     },
     env.JWT_SECRET,
-    { expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'] }
+    {
+      algorithm: 'HS256',
+      expiresIn: env.JWT_EXPIRES_IN as jwt.SignOptions['expiresIn'],
+    }
   );
 
   const { passwordHash: _, isActive: __, ...safeUser } = user;

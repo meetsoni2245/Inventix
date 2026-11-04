@@ -47,45 +47,47 @@ function formatAiDetail(detail: unknown): string {
  * Uses Node's built-in fetch (Node 18+). Falls back to a clear error
  * message if the AI service is unreachable or returns an error.
  */
-export async function callAiService<T = unknown>(
-  options: AiServiceRequestOptions
-): Promise<T> {
-  const { path, body, timeoutMs = 30_000 } = options;
+export async function callAiService<T = unknown>(options: AiServiceRequestOptions): Promise<T> {
+  const { path, body, timeoutMs = env.AI_REQUEST_TIMEOUT_MS } = options;
   const url = `${env.AI_SERVICE_URL}${path}`;
 
-  let response: Response;
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-    response = await fetch(url, {
+    const response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: controller.signal,
     });
 
-    clearTimeout(timer);
-  } catch (err) {
-    const message =
-      err instanceof Error && err.name === 'AbortError'
-        ? `AI service request timed out after ${timeoutMs}ms`
-        : `AI service is unreachable at ${env.AI_SERVICE_URL}`;
-    throw new AppError(message, 502);
-  }
+    if (!response.ok) {
+      let detail = 'Unknown AI service error';
+      try {
+        const errBody = (await response.json()) as { detail?: unknown };
+        detail = formatAiDetail(errBody.detail);
+      } catch {
+        // response body is not JSON — use generic message
+      }
 
-  if (!response.ok) {
-    let detail = 'Unknown AI service error';
-    try {
-      const errBody = (await response.json()) as { detail?: unknown };
-      detail = formatAiDetail(errBody.detail);
-    } catch {
-      // response body is not JSON — use generic message
+      const statusCode = response.status === 422 || response.status === 400 ? 400 : 502;
+      throw new AppError(`AI service returned ${response.status}: ${detail}`, statusCode);
     }
 
-    const statusCode = response.status === 422 || response.status === 400 ? 400 : 502;
-    throw new AppError(`AI service returned ${response.status}: ${detail}`, statusCode);
+    return (await response.json()) as T;
+  } catch (err) {
+    if (timedOut || (err instanceof Error && err.name === 'AbortError')) {
+      throw new AppError('AI service request timed out', 504);
+    }
+    if (err instanceof AppError) {
+      throw err;
+    }
+    throw new AppError('AI service is unavailable', 502);
+  } finally {
+    clearTimeout(timer);
   }
-
-  return (await response.json()) as T;
 }
