@@ -17,7 +17,6 @@ import * as schema from './db/schema';
 import { createTenantPurchaseOrderOperations } from './modules/purchase-orders/tenant-operations';
 import { createPurchaseOrderService } from './modules/purchase-orders/service-factory';
 import {
-  createRequirePurchaseOrderTenantSchema,
   createTenantPurchaseOrderRouter,
 } from './modules/purchase-orders/tenant-routes';
 import { createSqliteTenantProductPersistence } from './modules/products/sqlite-tenant-persistence';
@@ -193,7 +192,7 @@ describe('tenant vertical slice migration and persistence', () => {
         .prepare('SELECT id, organization_id AS organizationId FROM products WHERE id = ?')
         .get('legacy-product') as { id: string; organizationId: string | null };
       assert.deepEqual(legacy, { id: 'legacy-product', organizationId: null });
-      assert.equal(database.pragma('foreign_key_check').length, 0);
+      assert.equal((database.pragma('foreign_key_check') as unknown[]).length, 0);
     } finally {
       database.close();
     }
@@ -221,7 +220,7 @@ describe('tenant vertical slice migration and persistence', () => {
         .prepare('SELECT id, organization_id AS organizationId FROM suppliers WHERE id = ?')
         .get('legacy-supplier') as { id: string; organizationId: string | null };
       assert.deepEqual(legacy, { id: 'legacy-supplier', organizationId: null });
-      assert.equal(database.pragma('foreign_key_check').length, 0);
+      assert.equal((database.pragma('foreign_key_check') as unknown[]).length, 0);
     } finally {
       database.close();
     }
@@ -286,6 +285,9 @@ describe('organization-owned products over authenticated API routes', () => {
   database.pragma('foreign_keys = ON');
   let server: ReturnType<express.Express['listen']>;
   let baseUrl: string;
+  let organizationOnboardingService: ReturnType<
+    typeof createOrganizationOnboardingService
+  >;
 
   function token(userId: string, claimedRole = 'user'): string {
     return jwt.sign({ sub: userId, role: claimedRole }, jwtSecret, { expiresIn: '5m' });
@@ -306,15 +308,14 @@ describe('organization-owned products over authenticated API routes', () => {
     id: string;
     membership: { userId: string; role: string };
   }> {
-    const response = await fetch(`${baseUrl}/api/organizations`, {
-      method: 'POST',
-      headers: { ...Object.fromEntries(authHeaders(userId)), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-    assert.equal(response.status, 201);
-    return (await response.json()) as {
-      id: string;
-      membership: { userId: string; role: string };
+    const created = organizationOnboardingService.create(userId, { name });
+
+    return {
+      id: created.id,
+      membership: {
+        userId: created.membership.userId,
+        role: created.membership.role,
+      },
     };
   }
 
@@ -327,6 +328,8 @@ describe('organization-owned products over authenticated API routes', () => {
     addUser(database, 'inactive', 'user', 0);
     addUser(database, 'membership-list-user');
     addUser(database, 'empty-membership-user');
+
+    organizationOnboardingService = createOrganizationOnboardingService(database);
 
     const authenticate = createAuthenticate(async (id) => {
       const row = database
@@ -350,7 +353,7 @@ describe('organization-owned products over authenticated API routes', () => {
       authenticate,
       businessRouters,
       organizationRouter: createOrganizationOnboardingRouter(
-        createOrganizationOnboardingService(database)
+        organizationOnboardingService
       ),
       tenantProductsRouter: createTenantProductRouter(
         createRequireOrganizationContext(database),
@@ -392,224 +395,249 @@ describe('organization-owned products over authenticated API routes', () => {
     database.close();
   });
 
+  it('does not allow authenticated users to create organizations through the public API', async () => {
+    const organizationsBefore = count(database, 'organizations');
+    const membershipsBefore = count(database, 'organization_memberships');
+
+    const response = await fetch(`${baseUrl}/api/organizations`, {
+      method: 'POST',
+      headers: {
+        ...Object.fromEntries(authHeaders('owner-a')),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Unauthorized Organization' }),
+    });
+
+    assert.equal(response.status, 404);
+    assert.equal(count(database, 'organizations'), organizationsBefore);
+    assert.equal(count(database, 'organization_memberships'), membershipsBefore);
+
+    const membershipResponse = await fetch(`${baseUrl}/api/organizations`, {
+      headers: authHeaders('owner-a'),
+    });
+
+    assert.equal(membershipResponse.status, 200);
+    assert.deepEqual(await membershipResponse.json(), []);
+  });
+
   it('enforces tenant-safe supplier CRUD, membership roles, validation, and PO delete constraints', async () => {
-      const organizationA = await createOrganization('owner-a', 'Supplier Organization A');
-      const organizationB = await createOrganization('owner-b', 'Supplier Organization B');
-      addMembership(database, organizationA.id, 'manager-a', 'Manager');
-      addMembership(database, organizationA.id, 'staff-a', 'Staff');
+    const organizationA = await createOrganization('owner-a', 'Supplier Organization A');
+    const organizationB = await createOrganization('owner-b', 'Supplier Organization B');
+    addMembership(database, organizationA.id, 'manager-a', 'Manager');
+    addMembership(database, organizationA.id, 'staff-a', 'Staff');
 
-      const missingContext = await fetch(`${baseUrl}/api/suppliers`, {
-        headers: authHeaders('owner-a'),
-      });
-      assert.equal(missingContext.status, 400);
-      assert.equal(
-        (await fetch(`${baseUrl}/api/purchase-orders`, { headers: authHeaders('owner-a') })).status,
-        400
-      );
+    const missingContext = await fetch(`${baseUrl}/api/suppliers`, {
+      headers: authHeaders('owner-a'),
+    });
+    assert.equal(missingContext.status, 400);
+    assert.equal(
+      (await fetch(`${baseUrl}/api/purchase-orders`, { headers: authHeaders('owner-a') })).status,
+      400
+    );
 
-      const ownerAHeaders = authHeaders('owner-a', organizationA.id, 'admin');
-      const ownerBHeaders = authHeaders('owner-b', organizationB.id);
-      const createResponse = await fetch(`${baseUrl}/api/suppliers`, {
-        method: 'POST',
-        headers: {
-          ...Object.fromEntries(ownerAHeaders),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: '  Organization A supplier  ',
-          email: '  supplier@example.test ',
-          phone: '  555-0100 ',
-          address: '  Warehouse Road ',
-          organizationId: organizationB.id,
-        }),
-      });
-      assert.equal(createResponse.status, 201);
-      const created = (await createResponse.json()) as {
-        id: string;
-        organizationId: string;
-        name: string;
-        email: string;
-        phone: string;
-        address: string;
-      };
-      assert.equal(created.organizationId, organizationA.id);
-      assert.equal(created.name, 'Organization A supplier');
-      assert.equal(created.email, 'supplier@example.test');
-      assert.equal(created.phone, '555-0100');
-      assert.equal(created.address, 'Warehouse Road');
+    const ownerAHeaders = authHeaders('owner-a', organizationA.id, 'admin');
+    const ownerBHeaders = authHeaders('owner-b', organizationB.id);
+    const createResponse = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        ...Object.fromEntries(ownerAHeaders),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: '  Organization A supplier  ',
+        email: '  supplier@example.test ',
+        phone: '  555-0100 ',
+        address: '  Warehouse Road ',
+        organizationId: organizationB.id,
+      }),
+    });
+    assert.equal(createResponse.status, 201);
+    const created = (await createResponse.json()) as {
+      id: string;
+      organizationId: string;
+      name: string;
+      email: string;
+      phone: string;
+      address: string;
+    };
+    assert.equal(created.organizationId, organizationA.id);
+    assert.equal(created.name, 'Organization A supplier');
+    assert.equal(created.email, 'supplier@example.test');
+    assert.equal(created.phone, '555-0100');
+    assert.equal(created.address, 'Warehouse Road');
 
-      const ownerAList = await fetch(`${baseUrl}/api/suppliers`, { headers: ownerAHeaders });
-      assert.equal(ownerAList.status, 200);
-      assert.deepEqual(
-        ((await ownerAList.json()) as Array<{ id: string }>).map(({ id }) => id),
-        [created.id]
-      );
-      const ownerBList = await fetch(`${baseUrl}/api/suppliers`, { headers: ownerBHeaders });
-      assert.equal(ownerBList.status, 200);
-      assert.deepEqual(await ownerBList.json(), []);
+    const ownerAList = await fetch(`${baseUrl}/api/suppliers`, { headers: ownerAHeaders });
+    assert.equal(ownerAList.status, 200);
+    assert.deepEqual(
+      ((await ownerAList.json()) as Array<{ id: string }>).map(({ id }) => id),
+      [created.id]
+    );
+    const ownerBList = await fetch(`${baseUrl}/api/suppliers`, { headers: ownerBHeaders });
+    assert.equal(ownerBList.status, 200);
+    assert.deepEqual(await ownerBList.json(), []);
 
-      database
-        .prepare(`INSERT INTO suppliers (id, name) VALUES ('unassigned-legacy', 'Legacy supplier')`)
-        .run();
-      const legacyHidden = await fetch(`${baseUrl}/api/suppliers`, { headers: ownerAHeaders });
-      assert.deepEqual(
-        ((await legacyHidden.json()) as Array<{ id: string }>).map(({ id }) => id),
-        [created.id]
-      );
+    database
+      .prepare(`INSERT INTO suppliers (id, name) VALUES ('unassigned-legacy', 'Legacy supplier')`)
+      .run();
+    const legacyHidden = await fetch(`${baseUrl}/api/suppliers`, { headers: ownerAHeaders });
+    assert.deepEqual(
+      ((await legacyHidden.json()) as Array<{ id: string }>).map(({ id }) => id),
+      [created.id]
+    );
 
-      for (const response of [
-        await fetch(`${baseUrl}/api/suppliers/${created.id}`, { headers: ownerBHeaders }),
-        await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
-          method: 'PATCH',
-          headers: {
-            ...Object.fromEntries(ownerBHeaders),
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ name: 'Cross-tenant edit' }),
-        }),
-        await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
-          method: 'DELETE',
-          headers: ownerBHeaders,
-        }),
-      ]) {
-        assert.equal(response.status, 404);
-      }
-
-      const staffHeaders = authHeaders('staff-a', organizationA.id, 'admin');
-      for (const [method, body] of [
-        ['POST', { name: 'Staff supplier' }],
-        ['PATCH', { name: 'Staff edit' }],
-        ['DELETE', undefined],
-      ] as const) {
-        const response = await fetch(
-          `${baseUrl}/api/suppliers${method === 'POST' ? '' : `/${created.id}`}`,
-          {
-            method,
-            headers: {
-              ...Object.fromEntries(staffHeaders),
-              ...(body ? { 'Content-Type': 'application/json' } : {}),
-            },
-            ...(body ? { body: JSON.stringify(body) } : {}),
-          }
-        );
-        assert.equal(response.status, 403);
-      }
-
-      const invalidCreate = await fetch(`${baseUrl}/api/suppliers`, {
-        method: 'POST',
-        headers: {
-          ...Object.fromEntries(ownerAHeaders),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ name: '   ' }),
-      });
-      assert.equal(invalidCreate.status, 400);
-      const invalidEmail = await fetch(`${baseUrl}/api/suppliers`, {
-        method: 'POST',
-        headers: {
-          ...Object.fromEntries(ownerAHeaders),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ name: 'Invalid email supplier', email: 'invalid' }),
-      });
-      assert.equal(invalidEmail.status, 400);
-      assert.equal(count(database, 'suppliers'), 2);
-
-      const managerHeaders = authHeaders('manager-a', organizationA.id);
-      const managerUpdate = await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
+    for (const response of [
+      await fetch(`${baseUrl}/api/suppliers/${created.id}`, { headers: ownerBHeaders }),
+      await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
         method: 'PATCH',
         headers: {
-          ...Object.fromEntries(managerHeaders),
+          ...Object.fromEntries(ownerBHeaders),
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ name: 'Updated supplier', email: '   ', phone: ' ' }),
-      });
-      assert.equal(managerUpdate.status, 200);
-      const updated = (await managerUpdate.json()) as {
-        name: string;
-        email: string | null;
-        phone: string | null;
-      };
-      assert.equal(updated.name, 'Updated supplier');
-      assert.equal(updated.email, null);
-      assert.equal(updated.phone, null);
+        body: JSON.stringify({ name: 'Cross-tenant edit' }),
+      }),
+      await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
+        method: 'DELETE',
+        headers: ownerBHeaders,
+      }),
+    ]) {
+      assert.equal(response.status, 404);
+    }
 
-      const managerCreate = await fetch(`${baseUrl}/api/suppliers`, {
-        method: 'POST',
-        headers: {
-          ...Object.fromEntries(managerHeaders),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ name: 'Manager supplier' }),
-      });
-      assert.equal(managerCreate.status, 201);
+    const staffHeaders = authHeaders('staff-a', organizationA.id, 'admin');
+    for (const [method, body] of [
+      ['POST', { name: 'Staff supplier' }],
+      ['PATCH', { name: 'Staff edit' }],
+      ['DELETE', undefined],
+    ] as const) {
+      const response = await fetch(
+        `${baseUrl}/api/suppliers${method === 'POST' ? '' : `/${created.id}`}`,
+        {
+          method,
+          headers: {
+            ...Object.fromEntries(staffHeaders),
+            ...(body ? { 'Content-Type': 'application/json' } : {}),
+          },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        }
+      );
+      assert.equal(response.status, 403);
+    }
 
-      const productResponse = await fetch(`${baseUrl}/api/products`, {
-        method: 'POST',
-        headers: {
-          ...Object.fromEntries(ownerAHeaders),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: 'PO reference product',
-          sku: 'SUP-PO-001',
-          unitPriceInCents: 500,
-        }),
-      });
-      assert.equal(productResponse.status, 201);
-      const product = (await productResponse.json()) as { id: string };
-      database
-        .prepare(
-          `INSERT INTO purchase_orders
+    const invalidCreate = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        ...Object.fromEntries(ownerAHeaders),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: '   ' }),
+    });
+    assert.equal(invalidCreate.status, 400);
+    const invalidEmail = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        ...Object.fromEntries(ownerAHeaders),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Invalid email supplier', email: 'invalid' }),
+    });
+    assert.equal(invalidEmail.status, 400);
+    assert.equal(count(database, 'suppliers'), 2);
+
+    const managerHeaders = authHeaders('manager-a', organizationA.id);
+    const managerUpdate = await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
+      method: 'PATCH',
+      headers: {
+        ...Object.fromEntries(managerHeaders),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Updated supplier', email: '   ', phone: ' ' }),
+    });
+    assert.equal(managerUpdate.status, 200);
+    const updated = (await managerUpdate.json()) as {
+      name: string;
+      email: string | null;
+      phone: string | null;
+    };
+    assert.equal(updated.name, 'Updated supplier');
+    assert.equal(updated.email, null);
+    assert.equal(updated.phone, null);
+
+    const managerCreate = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        ...Object.fromEntries(managerHeaders),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Manager supplier' }),
+    });
+    assert.equal(managerCreate.status, 201);
+
+    const productResponse = await fetch(`${baseUrl}/api/products`, {
+      method: 'POST',
+      headers: {
+        ...Object.fromEntries(ownerAHeaders),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'PO reference product',
+        sku: 'SUP-PO-001',
+        unitPriceInCents: 500,
+      }),
+    });
+    assert.equal(productResponse.status, 201);
+    const product = (await productResponse.json()) as { id: string };
+    database
+      .prepare(
+        `INSERT INTO purchase_orders
            (id, supplier_id, product_id, quantity, unit_price_in_cents, total_price_in_cents)
            VALUES ('supplier-order', ?, ?, 1, 500, 500)`
-        )
-        .run(created.id, product.id);
+      )
+      .run(created.id, product.id);
 
-      const blockedDelete = await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
-        method: 'DELETE',
-        headers: ownerAHeaders,
-      });
-      assert.equal(blockedDelete.status, 409);
-      assert.equal(
-        database.prepare('SELECT id FROM suppliers WHERE id = ?').get(created.id) !== undefined,
-        true
-      );
+    const blockedDelete = await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
+      method: 'DELETE',
+      headers: ownerAHeaders,
+    });
+    assert.equal(blockedDelete.status, 409);
+    assert.equal(
+      database.prepare('SELECT id FROM suppliers WHERE id = ?').get(created.id) !== undefined,
+      true
+    );
 
-      const unreferencedCreate = await fetch(`${baseUrl}/api/suppliers`, {
-        method: 'POST',
-        headers: {
-          ...Object.fromEntries(ownerAHeaders),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ name: 'Unreferenced supplier' }),
-      });
-      const unreferenced = (await unreferencedCreate.json()) as { id: string };
-      const deleted = await fetch(`${baseUrl}/api/suppliers/${unreferenced.id}`, {
-        method: 'DELETE',
-        headers: ownerAHeaders,
-      });
-      assert.equal(deleted.status, 200);
-      assert.equal(
-        database.prepare('SELECT id FROM suppliers WHERE id = ?').get(unreferenced.id),
-        undefined
-      );
+    const unreferencedCreate = await fetch(`${baseUrl}/api/suppliers`, {
+      method: 'POST',
+      headers: {
+        ...Object.fromEntries(ownerAHeaders),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Unreferenced supplier' }),
+    });
+    const unreferenced = (await unreferencedCreate.json()) as { id: string };
+    const deleted = await fetch(`${baseUrl}/api/suppliers/${unreferenced.id}`, {
+      method: 'DELETE',
+      headers: ownerAHeaders,
+    });
+    assert.equal(deleted.status, 200);
+    assert.equal(
+      database.prepare('SELECT id FROM suppliers WHERE id = ?').get(unreferenced.id),
+      undefined
+    );
 
-      database
-        .prepare(
-          `UPDATE organization_memberships
+    database
+      .prepare(
+        `UPDATE organization_memberships
            SET status = 'removed', ended_at = CURRENT_TIMESTAMP
            WHERE organization_id = ? AND user_id = ?`
-        )
-        .run(organizationA.id, 'manager-a');
-      assert.equal(
-        (
-          await fetch(`${baseUrl}/api/suppliers`, {
-            headers: managerHeaders,
-          })
-        ).status,
-        404
-      );
+      )
+      .run(organizationA.id, 'manager-a');
+    assert.equal(
+      (
+        await fetch(`${baseUrl}/api/suppliers`, {
+          headers: managerHeaders,
+        })
+      ).status,
+      404
+    );
   });
 
   it('enforces membership scope, DB-derived roles, and tenant ownership for product operations', async () => {
