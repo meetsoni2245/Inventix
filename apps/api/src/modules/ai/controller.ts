@@ -7,6 +7,8 @@
 import type { NextFunction, Request, Response } from 'express';
 import * as service from './service';
 import type { OrganizationRequest } from '../../middleware/organization-context';
+import { AppError } from '../../utils/errors';
+import { AiUsageGuard, AiUsageLimitError } from './usage-guard';
 import {
   forecastRequestSchema,
   productIdParamSchema,
@@ -26,6 +28,29 @@ function getOrganizationContext(req: Request): { organizationId: string } {
   return organization;
 }
 
+function getUsageGuard(res: Response): AiUsageGuard {
+  const guard = res.locals.aiUsageGuard;
+  if (!(guard instanceof AiUsageGuard)) {
+    throw new Error('AI usage guard is required');
+  }
+  return guard;
+}
+
+async function runWithOrganizationSlot<T>(
+  res: Response,
+  organizationId: string,
+  operation: () => Promise<T>
+): Promise<T> {
+  try {
+    return await getUsageGuard(res).withOrganizationSlot(organizationId, operation);
+  } catch (error) {
+    if (error instanceof AiUsageLimitError) {
+      throw new AppError(error.message, 429);
+    }
+    throw error;
+  }
+}
+
 export async function getProductForecast(
   req: Request,
   res: Response,
@@ -35,10 +60,8 @@ export async function getProductForecast(
     const productId = parseProductId(req);
     const input = forecastRequestSchema.parse(req.body ?? {});
     const organization = getOrganizationContext(req);
-    const result = await service.forecastProduct(
-      productId,
-      input,
-      organization.organizationId
+    const result = await runWithOrganizationSlot(res, organization.organizationId, () =>
+      service.forecastProduct(productId, input, organization.organizationId)
     );
     res.status(200).json(result);
   } catch (error) {
@@ -55,10 +78,8 @@ export async function getProductStockout(
     const productId = parseProductId(req);
     const input = stockoutRequestSchema.parse(req.body ?? {});
     const organization = getOrganizationContext(req);
-    const result = await service.analyzeStockout(
-      productId,
-      input,
-      organization.organizationId
+    const result = await runWithOrganizationSlot(res, organization.organizationId, () =>
+      service.analyzeStockout(productId, input, organization.organizationId)
     );
     res.status(200).json(result);
   } catch (error) {
@@ -75,10 +96,8 @@ export async function getProductReplenishment(
     const productId = parseProductId(req);
     const input = replenishmentRequestSchema.parse(req.body ?? {});
     const organization = getOrganizationContext(req);
-    const result = await service.recommendReplenishment(
-      productId,
-      input,
-      organization.organizationId
+    const result = await runWithOrganizationSlot(res, organization.organizationId, () =>
+      service.recommendReplenishment(productId, input, organization.organizationId)
     );
     res.status(200).json(result);
   } catch (error) {

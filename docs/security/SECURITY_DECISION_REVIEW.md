@@ -1,12 +1,23 @@
 # Inventix Security Decision Review & Implementation Readiness
 
-**Status:** Read-only consistency review; no tenant isolation implementation or policy approval.
+**Status:** Historical read-only consistency review; no tenant isolation implementation or policy approval at the time of review.
 **Branch checked:** `security/inventix-authorization`
 **Evidence basis:** Current repository source and the nine specified security/architecture documents. No database rows, secrets, or customer records were inspected.
 
+> **Historical-review notice (2026-11-04):** This review predates the current tenant-aware route
+> implementation. It must not be used as a present-tense statement that business routes or AI
+> source reads lack organization context. Current product, inventory, supplier, purchase-order,
+> sales, and AI paths verify active membership from `X-Organization-Id` before their scoped data
+> access. The unresolved policy, migration, audit-governance, FastAPI service-boundary, and
+> database-level-invariant concerns remain relevant unless separately evidenced as resolved.
+
 ## Executive summary
 
-The documents correctly agree on the critical present-state conclusion: **tenant isolation is not implemented**. Organizations, memberships, locations, and audit-event tables exist as schema foundations; an internal membership service exists; business records still have no organization ownership; business routes do not require a membership or tenant context. Do not enable tenant onboarding or claim cross-tenant isolation.
+At the time of review, the documents agreed on the critical conclusion that **tenant isolation was
+not implemented**. Organizations, memberships, locations, and audit-event tables existed as schema
+foundations; business routes did not require membership or tenant context. The notice above
+supersedes that statement for the current tenant-aware route families, while preserving the review
+as historical evidence.
 
 There is, however, a decision-status defect that must be resolved before treating the package as an implementation contract: documents describe **Manager invitations limited to Staff** and **Owner-only member removal** as approved D2/D3 policy. The explicit D3 direction recorded for this project says Manager invitation/removal authority must remain open unless an approved record already settles it. The current code has no organization routes and cannot supply that approval. The policy is therefore **not safe to present as confirmed on the evidence reviewed here**. It is a significant governance discrepancy, not a reason to infer a different permission.
 

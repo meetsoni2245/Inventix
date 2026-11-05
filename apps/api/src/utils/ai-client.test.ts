@@ -35,17 +35,46 @@ describe('callAiService', () => {
       (error: unknown) => {
         assert.ok(error instanceof AppError);
         assert.equal(error.statusCode, 502);
-        assert.match(error.message, /unreachable/);
+        assert.equal(error.message, 'AI service is unavailable');
         return true;
       }
     );
+  });
+
+  it('aborts the underlying request and maps timeout to a controlled 504', async () => {
+    let aborted = false;
+    globalThis.fetch = ((_: string | URL | Request, init?: RequestInit) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true;
+          const error = new Error('aborted');
+          error.name = 'AbortError';
+          reject(error);
+        });
+      })) as typeof fetch;
+
+    await assert.rejects(
+      () => callAiService({ path: '/forecast', body: {}, timeoutMs: 5 }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.statusCode, 504);
+        assert.equal(error.message, 'AI service request timed out');
+        return true;
+      }
+    );
+    assert.equal(aborted, true);
   });
 
   it('maps FastAPI 422 validation errors to 400', async () => {
     globalThis.fetch = (async () =>
       new Response(
         JSON.stringify({
-          detail: [{ loc: ['body', 'forecastHorizonDays'], msg: 'Input should be greater than or equal to 1' }],
+          detail: [
+            {
+              loc: ['body', 'forecastHorizonDays'],
+              msg: 'Input should be greater than or equal to 1',
+            },
+          ],
         }),
         { status: 422, headers: { 'Content-Type': 'application/json' } }
       )) as typeof fetch;

@@ -12,7 +12,8 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:provision-admin": "tsx scripts/provision-admin.ts",
-    "test": "set \"NODE_ENV=test\" && set \"DATABASE_URL=database/test-integration.db\" && tsx --test src/utils/integration-test-db-cleanup.test.ts src/utils/ai-client.test.ts src/modules/ai/payloads.test.ts src/utils/errors.test.ts src/utils/test-db-guard.test.ts src/modules/sales/service.test.ts src/modules/sales/routes.integration.test.ts",
+    "test:provision-admin": "tsx --test scripts/provision-admin.test.ts",
+    "test": "set \"NODE_ENV=test\" && set \"DATABASE_URL=database/test-integration.db\" && tsx --test src/utils/integration-test-db-cleanup.test.ts src/utils/ai-client.test.ts src/modules/ai/payloads.test.ts src/modules/ai/usage-guard.test.ts src/modules/ai/routes.integration.test.ts src/app-factory.trust-proxy.test.ts src/utils/errors.test.ts src/middleware/error-handler.test.ts src/utils/test-db-guard.test.ts src/modules/sales/service.test.ts src/modules/sales/routes.integration.test.ts src/middleware/rate-limit.test.ts && npm run test:provision-admin",
     "test:integration": "set \"NODE_ENV=test\" && set \"DATABASE_URL=database/test-integration.db\" && tsx --test src/utils/errors.integration.test.ts"
   },
   "dependencies": {
@@ -22,6 +23,7 @@
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.3",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.3",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
     "zod": "^4.6.5"

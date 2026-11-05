@@ -214,4 +214,31 @@ describe('production Express construction and route registration', () => {
     const unauthenticatedUser = await fetch(`${baseUrl}/api/users/me`);
     assert.equal(unauthenticatedUser.status, 401);
   });
+
+  it('sets security headers on responses', async () => {
+    const response = await fetch(`${baseUrl}/health`);
+    assert.equal(response.status, 200);
+
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(response.headers.get('x-powered-by'), null);
+  });
+
+  it('sets CORS headers on preflight responses', async () => {
+    const response = await fetch(`${baseUrl}/api/products/`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost',
+        'Access-Control-Request-Method': 'PUT',
+        'Access-Control-Request-Headers': 'x-organization-id, authorization, content-type',
+      },
+    });
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get('access-control-allow-origin'), 'http://localhost');
+    assert.equal(response.headers.get('access-control-allow-credentials'), null);
+    assert.ok(response.headers.get('access-control-allow-headers')?.includes('x-organization-id'));
+    assert.ok(response.headers.get('access-control-allow-headers')?.includes('authorization'));
+    assert.ok(response.headers.get('access-control-allow-headers')?.includes('content-type'));
+  });
 });

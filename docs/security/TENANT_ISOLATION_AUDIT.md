@@ -1,12 +1,24 @@
 # Inventix Tenant Isolation Readiness Audit
 
-**Status:** Read-only static source review  
+**Status:** Historical read-only static source review
 **Branch:** `security/inventix-authorization`  
-**Conclusion:** Tenant isolation is not implemented. This audit does not claim runtime exploitation or inspect database rows, credentials, or customer records.
+**Conclusion at time of review:** Tenant isolation was not implemented. This audit did not claim runtime exploitation or inspect database rows, credentials, or customer records.
+
+> **Current-status notice (2026-11-04):** This audit predates tenant-aware product, inventory,
+> supplier, purchase-order, sales, and AI routes. Those routes now authenticate the caller,
+> validate active organization membership selected by `X-Organization-Id`, and use organization-
+> scoped access paths. It must not be cited as evidence that all current business routes are
+> globally accessible. Its findings still matter for incomplete database-level organization
+> ownership, migration and policy decisions, distributed enforcement, FastAPI's independent
+> authorization boundary, and unreviewed routes or operational deployment controls. Passing route
+> tests does not close those gaps or establish a complete security audit.
 
 ## Executive summary
 
-Business routes require authentication, but authentication only reloads the global user account, checks `is_active` and the global role, and sets user identity on the request. It does not resolve an organization membership or establish an organization/location authorization context. Registration creates a global `user` without organization membership. The business schema has no organization ownership columns on business records, and the repositories do not scope reads or writes by organization.
+At the time of review, business routes required authentication but did not resolve organization
+membership or establish organization/location authorization context. Registration created a global
+`user` without organization membership, and the business schema and repositories then lacked
+organization ownership and scoping.
 
 This is a **confirmed tenant-authorization gap and multi-tenant launch blocker**. It is **not evidence of disclosure between already tenant-labelled business records**: current business records have no tenant partition in the schema, so cross-tenant access between established tenant partitions cannot be demonstrated. The risk is that authenticated users can use globally scoped business operations, and that those operations are unsafe to expose once tenants and records are introduced without a migration and enforcement boundary.
 

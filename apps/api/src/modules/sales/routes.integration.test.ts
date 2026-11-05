@@ -18,10 +18,10 @@ const migrationFiles = [
 ];
 const migrationsDirectory = path.resolve(__dirname, '../../../drizzle');
 
-let database: { exec: (sql: string) => void; prepare: (sql: string) => { run: (...args: unknown[]) => unknown; get: (...args: unknown[]) => unknown }; close: () => void };
-let salesRouter: unknown;
-let authenticate: (req: unknown, res: unknown, next: () => void) => unknown;
-let errorHandler: unknown;
+let database: any;
+let salesRouter: any;
+let authenticate: any;
+let errorHandler: any;
 let envModule: { JWT_SECRET: string };
 
 let server: ReturnType<typeof createServer> | undefined;
@@ -116,7 +116,7 @@ async function request(
   body: unknown,
   token: string | undefined,
   organizationId: string | undefined
-): Promise<{ status: number; body: unknown }> {
+): Promise<{ status: number; body: any }> {
   const headers: Record<string, string> = {};
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -351,4 +351,40 @@ describe('Sales mounted API', () => {
     assert.equal(list.status, 200);
     assert.ok(!(list.body as { productId: string }[]).some((sale) => sale.productId === productB));
   });
+
+
+  it('blocks cross-tenant access to sales by another organization product id', async () => {
+    const organizationB = randomUUID();
+    const userB = randomUUID();
+
+    createOrganization(organizationB, 'Org B');
+    createUser(userB, `${userB}@example.test`, 'user', 1);
+    createMembership(randomUUID(), organizationB, userB, 'Owner');
+
+    const productB = createProduct(organizationB, 6, 0);
+
+    // Organization B creates a sale for its own product.
+    const created = await request(
+      'POST',
+      '/sales',
+      { productId: productB, quantity: 1 },
+      tokenFor(userB),
+      organizationB
+    );
+
+    assert.equal(created.status, 201);
+
+    // Organization A must not see Organization B's sales.
+    const response = await request(
+      'GET',
+      `/sales/product/${productB}`,
+      undefined,
+      tokenFor(userA),
+      organizationA
+    );
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, []);
+  });
+
 });

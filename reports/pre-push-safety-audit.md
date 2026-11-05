@@ -1,5 +1,16 @@
 # Inventix: Pre-Push Codebase Safety Audit
 
+> **Current-status update — 2026-11-04.** This report is historical evidence from an earlier
+> source state, not a current security assessment. Subsequent implementation added production
+> `JWT_SECRET` enforcement, organization-scoped business routes, auth route limits, and AI
+> per-user/per-organization in-memory safeguards with cancellation-aware upstream timeouts.
+> Accordingly, findings that state there is *no* rate limiting or *no* organization isolation are
+> superseded as broad present-tense claims. They remain useful evidence of the prior state.
+> Outstanding limitations include browser token storage, process-local rate limits and AI slots,
+> the absence of a distributed quota, deployment-level direct-service exposure review, and the
+> FastAPI business-route containment (`503`) pending its own trusted authorization boundary.
+> Passing automated tests is not a complete security audit or production-readiness determination.
+
 **Repository:** Inventix  
 **Branch:** `main`  
 **HEAD commit:** `7b614ea8dd16be38c248e04df0eb487448c4b215` — "chore: add unified development launcher"  

@@ -18,16 +18,17 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   JWT_SECRET: z.string().min(32).optional(),
-  JWT_EXPIRES_IN: z
-    .string()
-    .min(1, 'JWT_EXPIRES_IN must not be empty')
-    .default('8h'),
+  JWT_EXPIRES_IN: z.string().min(1, 'JWT_EXPIRES_IN must not be empty').default('8h'),
   AI_SERVICE_URL: z
     .string()
     .url('AI_SERVICE_URL must be a valid URL')
     .default('http://localhost:8000'),
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
+  AI_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+  AI_USER_REQUESTS_PER_WINDOW: z.coerce.number().int().positive().default(30),
+  AI_ORGANIZATION_REQUESTS_PER_WINDOW: z.coerce.number().int().positive().default(120),
+  AI_ORGANIZATION_CONCURRENT_REQUESTS: z.coerce.number().int().positive().default(4),
 });
-
 
 const _env = envSchema.safeParse(process.env);
 

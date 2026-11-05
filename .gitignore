@@ -19,3 +19,7 @@ review-diff.txt
 database/*.db
 apps/api/database/*.db
 apps/database/*.db
+
+# Local security audit artifacts
+audit-current.json
+audit-report.json

@@ -22,4 +22,9 @@ describe('verified JWT identity', () => {
     assert.equal(verifyTokenSubject(noSubject, secret), undefined);
     assert.equal(verifyTokenSubject(expired, secret), undefined);
   });
+
+  it('rejects tokens without an expiration claim', () => {
+    const noExp = jwt.sign({ sub: 'user-1', role: 'admin' }, secret);
+    assert.equal(verifyTokenSubject(noExp, secret), undefined);
+  });
 });
