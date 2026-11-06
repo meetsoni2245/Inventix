@@ -8,6 +8,11 @@ import ProductsPage from '../pages/products/ProductsPage';
 import InventoryPage from '../pages/inventory/InventoryPage';
 import SuppliersPage from '../pages/suppliers/SuppliersPage';
 import SalesPage from '../pages/sales/SalesPage';
+import PosPage from '../pages/pos/PosPage';
+import ReturnsPage from '../pages/returns/ReturnsPage';
+import ReplenishmentPage from '../pages/replenishment/ReplenishmentPage';
+import PurchaseOrdersPage from '../pages/purchase-orders/PurchaseOrdersPage';
+import StockEventsPage from '../pages/stock-events/StockEventsPage';
 
 export const router = createBrowserRouter([
   {
@@ -44,6 +49,26 @@ export const router = createBrowserRouter([
       {
         path: '/sales',
         element: <SalesPage />,
+      },
+      {
+        path: '/pos',
+        element: <PosPage />,
+      },
+      {
+        path: '/returns',
+        element: <ReturnsPage />,
+      },
+      {
+        path: '/replenishments',
+        element: <ReplenishmentPage />,
+      },
+      {
+        path: '/purchase-orders',
+        element: <PurchaseOrdersPage />,
+      },
+      {
+        path: '/stock-events',
+        element: <StockEventsPage />,
       },
       {
         path: '/insights',

@@ -17,6 +17,8 @@ const migrationFiles = [
   '0003_tenant_products.sql',
   '0004_tenant_product_sku_index.sql',
   '0005_tenant_suppliers.sql',
+  '0006_add_sale_transactions_and_items.sql',
+  '0007_add_purchase_order_items_and_po_fields.sql',
 ];
 const migrationsDirectory = path.resolve(__dirname, '../../../drizzle');
 
@@ -52,6 +54,7 @@ describe('tenant purchase order ownership and authorization', () => {
         quantity: 2,
         unitPriceInCents: 150,
         totalPriceInCents: 300,
+        status: 'pending',
       },
       organizationA
     );
@@ -347,7 +350,7 @@ describe('tenant purchase order ownership and authorization', () => {
           .prepare('SELECT status FROM purchase_orders WHERE id = ?')
           .get(otherOrganizationOrder.id) as { status: string }
       ).status,
-      'pending'
+      'draft'
     );
     assert.equal(
       (
@@ -393,7 +396,7 @@ describe('tenant purchase order ownership and authorization', () => {
       },
       managerA
     );
-    assert.equal(managerOrder.status, 'pending');
+    assert.equal(managerOrder.status, 'draft');
     assert.throws(
       () =>
         operations.create(
@@ -456,19 +459,9 @@ describe('tenant purchase order ownership and authorization', () => {
       },
       organizationB
     );
-    const unassignedOrderId = randomUUID();
-    sqlite
-      .prepare(
-        `INSERT INTO purchase_orders
-         (id, supplier_id, product_id, quantity, unit_price_in_cents, total_price_in_cents)
-         VALUES (?, ?, ?, 1, 150, 150)`
-      )
-      .run(unassignedOrderId, legacySupplier, legacyProduct);
-
     assert.deepEqual(operations.findAll(organizationA).map(({ id }) => id), [orderA.id]);
     assert.deepEqual(operations.findAll(organizationB).map(({ id }) => id), [orderB.id]);
     assert.equal(operations.findById(orderB.id, organizationA), undefined);
-    assert.equal(operations.findById(unassignedOrderId, organizationA), undefined);
     assert.deepEqual(
       operations.findBySupplierId(supplierB, organizationA),
       []

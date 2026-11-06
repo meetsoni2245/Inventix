@@ -93,6 +93,14 @@ export function createSqliteTenantInventoryPersistence(database: Database.Databa
            VALUES (?, ?, ?, ?, ?)`
         )
         .run(id, input.productId, input.quantity, input.reservedQuantity, input.reorderLevel);
+      if (input.quantity > 0) {
+        database
+          .prepare(
+            `INSERT INTO stock_events (id, product_id, event_type, quantity, reason)
+             VALUES (?, ?, 'STOCK_IN', ?, ?)`
+          )
+          .run(randomUUID(), input.productId, input.quantity, 'Initial inventory quantity');
+      }
 
       const created = database
         .prepare<[string, string], InventoryRow>(
@@ -144,13 +152,31 @@ export function createSqliteTenantInventoryPersistence(database: Database.Databa
       const result = database
         .prepare(
           `UPDATE inventory
-           SET ${updates.join(', ')}
+           SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP
            WHERE inventory.id = ? AND ${tenantScope}`
         )
         .run(...values, id, organizationId);
       if (result.changes !== 1) {
         return undefined;
       }
+
+      const nextQuantity = input.quantity ?? existing.quantity;
+      const quantityDelta = nextQuantity - existing.quantity;
+      if (quantityDelta !== 0) {
+        database
+          .prepare(
+            `INSERT INTO stock_events (id, product_id, event_type, quantity, reason)
+             VALUES (?, ?, ?, ?, ?)`
+          )
+          .run(
+            randomUUID(),
+            existing.productId,
+            quantityDelta > 0 ? 'STOCK_IN' : 'STOCK_OUT',
+            Math.abs(quantityDelta),
+            'Inventory quantity adjusted'
+          );
+      }
+
       return findById(organizationId, id);
     });
 

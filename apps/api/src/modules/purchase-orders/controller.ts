@@ -5,6 +5,7 @@ import { NotFoundError } from '../../utils/errors';
 import {
   createPurchaseOrderSchema,
   updatePurchaseOrderSchema,
+  receivePurchaseOrderSchema,
 } from './schema';
 import type { PurchaseOrderService } from './service-factory';
 
@@ -106,9 +107,13 @@ export function createPurchaseOrderController(
 
     async receivePurchaseOrder(req: Request, res: Response, next: NextFunction): Promise<void> {
       try {
+        const input = req.body && Object.keys(req.body).length > 0
+          ? receivePurchaseOrderSchema.parse(req.body)
+          : undefined;
         const purchaseOrder = await service.receivePurchaseOrder(
           String(req.params.id),
-          getOrganizationContext(req)
+          getOrganizationContext(req),
+          input
         );
         res.status(200).json(purchaseOrder);
       } catch (error) {

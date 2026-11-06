@@ -1,7 +1,15 @@
-// TODO: Sales repository
 import { and, eq } from 'drizzle-orm';
 import { db, sqlite } from '../../db';
-import { products, sales, type NewSale, type Sale } from '../../db/schema';
+import {
+  products,
+  sales,
+  saleTransactions,
+  saleItems,
+  type NewSale,
+  type Sale,
+  type SaleTransaction,
+  type SaleItem,
+} from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../utils/errors';
 import type { OrganizationAccessContext } from '../organizations/repository';
 
@@ -25,10 +33,7 @@ export async function findById(id: string, organizationId: string): Promise<Sale
   return row?.sale;
 }
 
-export async function findByProductId(
-  productId: string,
-  organizationId: string
-): Promise<Sale[]> {
+export async function findByProductId(productId: string, organizationId: string): Promise<Sale[]> {
   const rows = await db
     .select({ sale: sales })
     .from(sales)
@@ -38,10 +43,7 @@ export async function findByProductId(
   return rows.map(({ sale }) => sale);
 }
 
-export async function create(
-  data: NewSale,
-  organization: OrganizationAccessContext
-): Promise<Sale> {
+export async function create(data: NewSale, organization: OrganizationAccessContext): Promise<Sale> {
   let createdSale: Sale | undefined;
 
   const transaction = sqlite.transaction(() => {
@@ -49,10 +51,7 @@ export async function create(
       .select({ id: products.id })
       .from(products)
       .where(
-        and(
-          eq(products.id, data.productId),
-          eq(products.organizationId, organization.organizationId)
-        )
+        and(eq(products.id, data.productId), eq(products.organizationId, organization.organizationId)),
       )
       .get();
 
@@ -67,6 +66,20 @@ export async function create(
   });
 
   transaction();
-
   return createdSale!;
+}
+
+export async function findTransactionById(
+  id: string,
+  organizationId: string
+): Promise<{ transaction: SaleTransaction; items: SaleItem[] } | undefined> {
+  const [transaction] = await db
+    .select()
+    .from(saleTransactions)
+    .where(and(eq(saleTransactions.id, id), eq(saleTransactions.organizationId, organizationId)));
+  if (!transaction) {
+    return undefined;
+  }
+  const items = await db.select().from(saleItems).where(eq(saleItems.transactionId, id));
+  return { transaction, items };
 }

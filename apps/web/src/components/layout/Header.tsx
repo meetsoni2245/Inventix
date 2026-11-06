@@ -14,7 +14,12 @@ export function Header() {
   const location = useLocation();
 
   const displayName = user?.name?.trim() || user?.email?.split('@')[0]?.trim() || 'User';
-  const pageName = location.pathname === '/insights' ? 'AI Insights' : 'Dashboard';
+  const pageName = [
+    ['/dashboard', 'Dashboard'], ['/products', 'Products'], ['/inventory', 'Inventory'],
+    ['/stock-events', 'Stock Events'], ['/sales', 'Sales'], ['/pos', 'POS'],
+    ['/suppliers', 'Suppliers'], ['/purchase-orders', 'Purchase Orders'],
+    ['/returns', 'Returns'], ['/replenishments', 'Replenishment'], ['/insights', 'AI Insights'],
+  ].find(([path]) => location.pathname.startsWith(path))?.[1] ?? 'Workspace';
 
   return (
     <header className="header" role="banner">

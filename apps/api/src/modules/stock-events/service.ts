@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { db, sqlite } from '../../db';
 import {
   inventory,
@@ -9,13 +9,14 @@ import {
 } from '../../db/schema';
 import { ConflictError, NotFoundError } from '../../utils/errors';
 import * as repository from './repository';
+import type { OrganizationAccessContext } from '../organizations/repository';
 
-export async function getStockEvents(): Promise<StockEvent[]> {
-  return repository.findAll();
+export async function getStockEvents(organization: OrganizationAccessContext): Promise<StockEvent[]> {
+  return repository.findAllForOrganization(organization.organizationId);
 }
 
-export async function getStockEventById(id: string): Promise<StockEvent> {
-  const event = await repository.findById(id);
+export async function getStockEventById(id: string, organization: OrganizationAccessContext): Promise<StockEvent> {
+  const event = await repository.findByIdForOrganization(id, organization.organizationId);
 
   if (!event) {
     throw new NotFoundError(`Stock event with ID '${id}' not found`);
@@ -24,15 +25,21 @@ export async function getStockEventById(id: string): Promise<StockEvent> {
   return event;
 }
 
-export async function getStockEventsByProductId(productId: string): Promise<StockEvent[]> {
-  return repository.findByProductId(productId);
+export async function getStockEventsByProductId(productId: string, organization: OrganizationAccessContext): Promise<StockEvent[]> {
+  return repository.findByProductIdForOrganization(productId, organization.organizationId);
 }
 
-export async function createStockEvent(data: NewStockEvent): Promise<StockEvent> {
+export async function createStockEvent(data: NewStockEvent, organization: OrganizationAccessContext): Promise<StockEvent> {
+  if (!Number.isSafeInteger(data.quantity) || data.quantity < 1) {
+    throw new ConflictError('Stock event quantity must be a positive whole number');
+  }
   let createdEvent: StockEvent | undefined;
 
   const transaction = sqlite.transaction(() => {
-    const product = db.select().from(products).where(eq(products.id, data.productId)).get();
+    const product = db.select().from(products).where(and(
+      eq(products.id, data.productId),
+      eq(products.organizationId, organization.organizationId)
+    )).get();
 
     if (!product) {
       throw new NotFoundError(`Product with ID '${data.productId}' not found`);
@@ -44,11 +51,12 @@ export async function createStockEvent(data: NewStockEvent): Promise<StockEvent>
       throw new NotFoundError(`Inventory for product '${data.productId}' not found`);
     }
 
-    const normalizedType = data.eventType.trim().toUpperCase().replace(/-/g, '_');
+    const normalizedType = data.eventType;
     let newQuantity: number;
 
     if (normalizedType === 'STOCK_IN') {
       newQuantity = stock.quantity + data.quantity;
+      if (!Number.isSafeInteger(newQuantity)) throw new ConflictError('Inventory quantity is outside the supported range');
     } else if (normalizedType === 'STOCK_OUT') {
       newQuantity = stock.quantity - data.quantity;
     } else {
@@ -92,7 +100,7 @@ export async function createStockEvent(data: NewStockEvent): Promise<StockEvent>
     }
   });
 
-  transaction();
+  transaction.immediate();
 
   return createdEvent!;
 }

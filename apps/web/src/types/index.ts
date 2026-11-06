@@ -101,6 +101,38 @@ export interface CreateSaleInput {
   soldAt?: string;
 }
 
+export interface SaleTransaction {
+  id: string;
+  organizationId: string;
+  totalPriceInCents: number;
+  soldAt: string;
+  createdAt: string;
+}
+
+export interface SaleItem {
+  id: string;
+  transactionId: string;
+  productId: string;
+  quantity: number;
+  unitPriceInCents: number;
+  totalPriceInCents: number;
+}
+
+export interface CheckoutItemInput {
+  productId: string;
+  quantity: number;
+}
+
+export interface CheckoutSaleInput {
+  items: CheckoutItemInput[];
+  soldAt?: string;
+}
+
+export interface CheckoutResult {
+  transaction: SaleTransaction;
+  items: SaleItem[];
+}
+
 export interface StockEvent {
   id: string;
   productId: string;
@@ -146,23 +178,38 @@ export interface PurchaseOrder {
   id: string;
   supplierId: string;
   productId: string;
+  organizationId: string;
+  poNumber: string;
+  subtotalInCents: number;
   quantity: number;
   unitPriceInCents: number;
   totalPriceInCents: number;
-  status: 'pending' | 'received' | 'cancelled' | string;
+  status: 'draft' | 'pending' | 'partially_received' | 'received' | 'cancelled';
   orderedAt: string;
   expectedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: PurchaseOrderItem[];
+}
+
+export interface PurchaseOrderItem {
+  id: string;
+  purchaseOrderId: string;
+  productId: string;
+  orderedQuantity: number;
+  receivedQuantity: number;
+  acceptedQuantity: number;
+  rejectedQuantity: number;
+  unitPriceInCents: number;
+  totalPriceInCents: number;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface CreatePurchaseOrderInput {
   supplierId: string;
-  productId: string;
-  quantity: number;
-  unitPriceInCents: number;
-  totalPriceInCents: number;
-  status?: string;
+  items: Array<{ productId: string; orderedQuantity: number; unitPriceInCents: number }>;
+  status?: PurchaseOrder['status'];
   orderedAt?: string;
   expectedAt?: string;
 }
@@ -171,8 +218,12 @@ export interface UpdatePurchaseOrderInput {
   quantity?: number;
   unitPriceInCents?: number;
   totalPriceInCents?: number;
-  status?: string;
+  status?: PurchaseOrder['status'];
   expectedAt?: string;
+}
+
+export interface ReceivePurchaseOrderInput {
+  items: Array<{ purchaseOrderItemId: string; acceptedQuantity: number; rejectedQuantity: number }>;
 }
 
 export interface ReturnItem {
@@ -180,23 +231,33 @@ export interface ReturnItem {
   productId: string;
   quantity: number;
   reason: string | null;
-  status: 'pending' | 'approved' | 'rejected' | string;
+  status: 'pending' | 'approved' | 'rejected' | 'received';
   returnedAt: string;
   createdAt: string;
 }
 
-export interface CreateReturnInput {
+export interface ReturnLineInput {
+  productId: string;
+  quantity: number;
+}
+
+export type CreateReturnInput = {
+  items: ReturnLineInput[];
+  reason?: string;
+  status?: 'pending';
+  returnedAt?: string;
+} | {
   productId: string;
   quantity: number;
   reason?: string;
-  status?: string;
+  status?: 'pending';
   returnedAt?: string;
-}
+};
 
 export interface UpdateReturnInput {
   quantity?: number;
   reason?: string;
-  status?: string;
+  status?: 'pending' | 'approved' | 'rejected' | 'received';
   returnedAt?: string;
 }
 

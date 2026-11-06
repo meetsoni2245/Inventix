@@ -94,7 +94,7 @@ async function runMigration(): Promise<void> {
       sqlite.pragma('integrity_check') as Array<{ integrity_check: string }>,
       sqlite.pragma('foreign_key_check') as unknown[]
     );
-    migrate(drizzle(sqlite), { migrationsFolder: DRIZZLE_MIGRATIONS_PATH });
+    await migrate(drizzle(sqlite), { migrationsFolder: DRIZZLE_MIGRATIONS_PATH });
 
     const integrityResults = sqlite.pragma('integrity_check') as Array<{
       integrity_check: string;

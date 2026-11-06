@@ -141,18 +141,40 @@ export function createSqliteTenantProductPersistence(
     },
 
     async delete(organizationId, productId) {
-      const existing = await this.findById(organizationId, productId);
-      if (!existing) {
-        return undefined;
-      }
-      try {
+      const transaction = database.transaction(() => {
+        const existing = database
+          .prepare(
+            `SELECT ${productColumns} FROM products
+             WHERE organization_id = ? AND id = ?`
+          )
+          .get(organizationId, productId) as Product | undefined;
+        if (!existing) {
+          return undefined;
+        }
+
+        database
+          .prepare(
+            `DELETE FROM inventory
+             WHERE product_id = ?
+               AND EXISTS (
+                 SELECT 1 FROM products
+                  WHERE products.id = inventory.product_id
+                    AND products.organization_id = ?
+               )`
+          )
+          .run(productId, organizationId);
+
         database
           .prepare('DELETE FROM products WHERE organization_id = ? AND id = ?')
           .run(organizationId, productId);
+        return existing;
+      });
+
+      try {
+        return transaction.immediate();
       } catch (error) {
         return mapConstraintError(error);
       }
-      return existing;
     },
   };
 }

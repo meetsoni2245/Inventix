@@ -5,7 +5,12 @@ import { useAuth } from '../../features/auth/AuthContext';
 import { useOrganization } from '../../features/organization/OrganizationContext';
 import { getInventory } from '../../services/api/inventory';
 import { getProducts } from '../../services/api/products';
-import type { InventoryItem, Product } from '../../types';
+import { getSales } from '../../services/api/sales';
+import { getSuppliers } from '../../services/api/suppliers';
+import { getPurchaseOrders } from '../../services/api/purchase-orders';
+import { getReturns } from '../../services/api/returns';
+import { getStockEvents } from '../../services/api/stock-events';
+import type { InventoryItem, Product, PurchaseOrder, ReturnItem, Sale, StockEvent, Supplier } from '../../types';
 import { canLoadTenantDashboard, getOrganizationContextMessage } from '../../features/organization/selection';
 import {
   DASHBOARD_UNAVAILABLE_LABEL,
@@ -19,11 +24,21 @@ import {
 type DashboardData = {
   products: Product[] | null;
   inventory: InventoryItem[] | null;
+  sales: Sale[] | null;
+  suppliers: Supplier[] | null;
+  purchaseOrders: PurchaseOrder[] | null;
+  returns: ReturnItem[] | null;
+  stockEvents: StockEvent[] | null;
 };
 
 const EMPTY_DASHBOARD_DATA: DashboardData = {
   products: null,
   inventory: null,
+  sales: null,
+  suppliers: null,
+  purchaseOrders: null,
+  returns: null,
+  stockEvents: null,
 };
 
 const numberFormat = new Intl.NumberFormat('en-IN');
@@ -78,10 +93,13 @@ export function DashboardPage() {
       hasLoadError: false,
     });
 
-    loadDashboardTenantData(organizationId, getProducts, getInventory).then(
-      ({ products, inventory }) => {
+    loadDashboardTenantData(
+      organizationId, getProducts, getInventory, getSales, getSuppliers,
+      getPurchaseOrders, getReturns, getStockEvents,
+    ).then(
+      ({ products, inventory, sales, suppliers, purchaseOrders, returns, stockEvents }) => {
       if (!active || !isCurrentDashboardRequest(requestId, requestIdRef.current)) return;
-      const tenantResponses = [products, inventory];
+      const tenantResponses = [products, inventory, sales, suppliers, purchaseOrders, returns, stockEvents];
       const organizationContextRejected = tenantResponses.some(
         (result) =>
           result.status === 'rejected' &&
@@ -104,6 +122,11 @@ export function DashboardPage() {
         data: {
           products: getSettledValue(products),
           inventory: getSettledValue(inventory),
+          sales: getSettledValue(sales),
+          suppliers: getSettledValue(suppliers),
+          purchaseOrders: getSettledValue(purchaseOrders),
+          returns: getSettledValue(returns),
+          stockEvents: getSettledValue(stockEvents),
         },
         isLoading: false,
         hasLoadError: tenantResponses.some((result) => result.status === 'rejected'),
@@ -158,6 +181,25 @@ export function DashboardPage() {
           return total + (product ? product.unitPriceInCents * item.quantity : 0);
         }, 0)
       : null;
+  const salesValue = data.sales
+    ? data.sales.reduce((total, sale) => total + sale.totalPriceInCents, 0)
+    : null;
+  const openPurchaseOrders = data.purchaseOrders?.filter(
+    (order) => order.status !== 'received' && order.status !== 'cancelled',
+  ) ?? null;
+  const returnsToReview = data.returns?.filter((record) => record.status === 'pending') ?? null;
+  const recentStockEvents = data.stockEvents
+    ? [...data.stockEvents]
+        .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+        .slice(0, 5)
+    : null;
+  const stockEventsByDay = data.stockEvents?.filter((event) => {
+    const createdAt = Date.parse(event.createdAt);
+    return Number.isFinite(createdAt) && createdAt >= Date.now() - 7 * 24 * 60 * 60 * 1000;
+  }) ?? null;
+  const eventQuantity = (types: string[]) => stockEventsByDay
+    ?.filter((event) => types.includes(event.eventType))
+    .reduce((total, event) => total + event.quantity, 0) ?? null;
   return (
     <main className="dashboard-page">
       <section className="greeting" aria-labelledby="dashboard-title">
@@ -187,9 +229,13 @@ export function DashboardPage() {
     <CardContent className="kpi-card-content">
       <span className="kpi-label">Total products</span>
       <strong className="kpi-value">
-        {data.products ? numberFormat.format(data.products.length) : '—'}
+        {data.products
+          ? numberFormat.format(data.products.length)
+          : isLoading ? 'Loading…' : DASHBOARD_UNAVAILABLE_VALUE}
       </strong>
-      <span className="kpi-subtext">Registered catalogue</span>
+      <span className="kpi-subtext">
+        {data.products ? 'Registered catalogue' : isLoading ? 'Loading products' : 'Catalogue unavailable'}
+      </span>
     </CardContent>
   </Card>
 
@@ -197,9 +243,13 @@ export function DashboardPage() {
     <CardContent className="kpi-card-content">
       <span className="kpi-label">Inventory retail value</span>
       <strong className="kpi-value">
-        {inventoryValue === null ? '—' : currencyFormat.format(inventoryValue / 100)}
+        {inventoryValue === null
+          ? isLoading ? 'Loading…' : DASHBOARD_UNAVAILABLE_VALUE
+          : currencyFormat.format(inventoryValue / 100)}
       </strong>
-      <span className="kpi-subtext">At current product prices</span>
+      <span className="kpi-subtext">
+        {inventoryValue === null && !isLoading ? 'Inventory value unavailable' : 'At current product prices'}
+      </span>
     </CardContent>
   </Card>
 
@@ -211,19 +261,29 @@ export function DashboardPage() {
           ? numberFormat.format(data.inventory.filter(
               (item) => item.quantity <= item.reorderLevel
             ).length)
-          : '—'}
+          : isLoading ? 'Loading…' : DASHBOARD_UNAVAILABLE_VALUE}
       </strong>
-      <span className="kpi-subtext">Need review</span>
+      <span className="kpi-subtext">
+        {data.inventory ? 'Need review' : isLoading ? 'Loading inventory' : 'Inventory unavailable'}
+      </span>
     </CardContent>
   </Card>
 
   <Card className="kpi-card">
     <CardContent className="kpi-card-content">
-      <span className="kpi-label">Today's sales</span>
+      <span className="kpi-label">Recorded sales value</span>
       <strong className="kpi-value">
-        {DASHBOARD_UNAVAILABLE_VALUE}
+        {salesValue === null
+          ? isLoading ? 'Loading…' : DASHBOARD_UNAVAILABLE_VALUE
+          : currencyFormat.format(salesValue / 100)}
       </strong>
-      <span className="kpi-subtext">{DASHBOARD_UNAVAILABLE_LABEL}</span>
+      <span className="kpi-subtext">
+        {data.sales === null
+          ? isLoading ? 'Loading sales' : 'Sales unavailable'
+          : data.sales.length === 0
+            ? 'No sales recorded yet'
+            : `Across ${numberFormat.format(data.sales.length)} sale lines`}
+      </span>
     </CardContent>
   </Card>
 </section>
@@ -232,12 +292,18 @@ export function DashboardPage() {
       <section className="analytics-grid" aria-label="Inventory analytics">
         <Card className="chart-card">
           <CardHeader
-            title="Inventory movement"
-            description="Stock movement reporting is not yet enabled"
+            title="Stock movement"
+            description="Recorded quantity changes over the last 7 days"
             action={<span className="chart-period">Last 7 days <span aria-hidden="true">⌄</span></span>}
           />
-          <div className="chart-unavailable" role="status">
-            {DASHBOARD_UNAVAILABLE_LABEL}
+          <div className="dashboard-movement-summary">
+            {stockEventsByDay === null ? <p role="status">{isLoading ? 'Loading stock events…' : 'Stock event data is unavailable.'}</p> : (
+              <>
+                <div><span>Stock in and returns</span><strong>{numberFormat.format(eventQuantity(['STOCK_IN', 'RETURN']) ?? 0)} units</strong></div>
+                <div><span>Sales and stock out</span><strong>{numberFormat.format(eventQuantity(['SALE', 'STOCK_OUT']) ?? 0)} units</strong></div>
+                <p>{stockEventsByDay.length === 0 ? 'No stock events recorded in the last 7 days.' : `${numberFormat.format(stockEventsByDay.length)} recorded events`}</p>
+              </>
+            )}
           </div>
         </Card>
 
@@ -247,7 +313,20 @@ export function DashboardPage() {
             description="Latest recorded inventory changes"
           />
           <div className="movements-list">
-            <p className="empty-list-state">{DASHBOARD_UNAVAILABLE_LABEL}</p>
+            {recentStockEvents === null ? (
+              <p className="empty-list-state" role="status">{isLoading ? 'Loading stock events…' : 'Stock event data is unavailable.'}</p>
+            ) : recentStockEvents.length === 0 ? (
+              <p className="empty-list-state">No stock events recorded yet.</p>
+            ) : recentStockEvents.map((event) => {
+              const product = productsById.get(event.productId);
+              const time = new Date(event.createdAt);
+              const eventLabel = event.eventType.replace(/_/g, ' ').toLowerCase();
+              return <div className="movement-row" key={event.id}>
+                <span className={`movement-icon ${event.eventType === 'SALE' || event.eventType === 'STOCK_OUT' ? 'sold' : 'received'}`} aria-hidden="true">{event.eventType === 'SALE' || event.eventType === 'STOCK_OUT' ? '−' : '+'}</span>
+                <span className="movement-info"><strong className="movement-desc">{product?.name ?? 'Product unavailable'}</strong><span className="movement-meta">{eventLabel} · {Number.isNaN(time.getTime()) ? 'Date unavailable' : time.toLocaleString('en-IN')}</span></span>
+                <span className="movement-amount"><strong>{numberFormat.format(event.quantity)}</strong><span>units</span></span>
+              </div>;
+            })}
           </div>
         </Card>
       </section>
@@ -295,31 +374,31 @@ export function DashboardPage() {
               <div>
                 <strong className="snapshot-label">Purchase orders</strong>
                 <span className="snapshot-desc">
-                  {DASHBOARD_UNAVAILABLE_LABEL}
+                  {openPurchaseOrders === null ? (isLoading ? 'Loading…' : 'Unavailable') : 'Not received or cancelled'}
                 </span>
               </div>
               <strong className="snapshot-value">
-                {DASHBOARD_UNAVAILABLE_VALUE}
+                {openPurchaseOrders === null ? (isLoading ? '…' : DASHBOARD_UNAVAILABLE_VALUE) : numberFormat.format(openPurchaseOrders.length)}
               </strong>
             </div>
             <div className="snapshot-row">
               <div>
                 <strong className="snapshot-label">Returns to review</strong>
                 <span className="snapshot-desc">
-                  {DASHBOARD_UNAVAILABLE_LABEL}
+                  {returnsToReview === null ? (isLoading ? 'Loading…' : 'Unavailable') : 'Pending requests'}
                 </span>
               </div>
               <strong className="snapshot-value">
-                {DASHBOARD_UNAVAILABLE_VALUE}
+                {returnsToReview === null ? (isLoading ? '…' : DASHBOARD_UNAVAILABLE_VALUE) : numberFormat.format(returnsToReview.length)}
               </strong>
             </div>
             <div className="snapshot-row">
               <div>
                 <strong className="snapshot-label">Suppliers</strong>
-                <span className="snapshot-desc">{DASHBOARD_UNAVAILABLE_LABEL}</span>
+                <span className="snapshot-desc">{data.suppliers === null ? (isLoading ? 'Loading…' : 'Unavailable') : 'In this organization'}</span>
               </div>
               <strong className="snapshot-value">
-                {DASHBOARD_UNAVAILABLE_VALUE}
+                {data.suppliers === null ? (isLoading ? '…' : DASHBOARD_UNAVAILABLE_VALUE) : numberFormat.format(data.suppliers.length)}
               </strong>
             </div>
           </div>

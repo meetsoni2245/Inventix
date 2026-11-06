@@ -51,6 +51,13 @@ export default createApiRouter({
     replenishments: replenishmentRouter,
     ai: aiRouter,
   },
+  organizationScopedRouters: {
+    stockEvents: stockEventsRouter,
+    returns: returnsRouter,
+    forecasts: forecastsRouter,
+    replenishments: replenishmentRouter,
+    ai: aiRouter,
+  },
   organizationRouter: createOrganizationOnboardingRouter(
     createOrganizationOnboardingService(sqlite)
   ),

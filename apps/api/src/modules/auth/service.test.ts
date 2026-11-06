@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { registerUser, loginUser } from './service';
 import * as repository from './repository';
-import { ConflictError, NotFoundError } from '../../utils/errors';
+import { ConflictError, UnauthorizedError } from '../../utils/errors';
 import { users } from '../../db/schema';
 
 // Isolated in-memory test database, created fresh for every test and injected
@@ -77,7 +77,7 @@ describe('Auth service registration and login flow', () => {
   it('rejects login for a non‑existent account', async () => {
     await assert.rejects(
       () => loginUser('nonexistent@example.com', 'whatever', testDb),
-      (err: unknown) => err instanceof NotFoundError
+      (err: unknown) => err instanceof UnauthorizedError
     );
   });
 
@@ -94,7 +94,7 @@ describe('Auth service registration and login flow', () => {
       assert.equal(stored?.isActive, 0);
       await assert.rejects(
         () => loginUser(email, password, testDb),
-        (err: unknown) => err instanceof NotFoundError
+        (err: unknown) => err instanceof UnauthorizedError
       );
     } finally {
       process.env.NODE_ENV = original;

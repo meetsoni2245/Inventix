@@ -21,7 +21,7 @@ export const BUSINESS_ROUTER_MOUNTS = [
   ['ai', '/ai'],
 ] as const;
 
-type BusinessRouterName = (typeof BUSINESS_ROUTER_MOUNTS)[number][0];
+export type BusinessRouterName = (typeof BUSINESS_ROUTER_MOUNTS)[number][0];
 
 export type BusinessRouters = Record<BusinessRouterName, Router>;
 export type BusinessRouterExclusion = BusinessRouterName;

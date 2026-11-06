@@ -1,4 +1,5 @@
 import type { NewPurchaseOrder, PurchaseOrder } from '../../db/schema';
+import type { CreatePurchaseOrderInput, ReceivePurchaseOrderInput } from './schema';
 import { NotFoundError } from '../../utils/errors';
 import type { OrganizationAccessContext } from '../organizations/repository';
 import type { createTenantPurchaseOrderOperations } from './tenant-operations';
@@ -41,7 +42,7 @@ export function createPurchaseOrderService(
     },
 
     async createPurchaseOrder(
-      data: NewPurchaseOrder,
+      data: CreatePurchaseOrderInput | NewPurchaseOrder,
       organization: OrganizationAccessContext | undefined
     ): Promise<PurchaseOrder> {
       return tenantOperations.create(data, organization);
@@ -57,11 +58,11 @@ export function createPurchaseOrderService(
 
     async receivePurchaseOrder(
       id: string,
-      organization: OrganizationAccessContext | undefined
+      organization: OrganizationAccessContext | undefined,
+      receipt?: ReceivePurchaseOrderInput
     ): Promise<PurchaseOrder> {
-      return tenantOperations.receive(id, organization);
+      return tenantOperations.receive(id, organization, receipt);
     },
-
     async deletePurchaseOrder(
       id: string,
       organization: OrganizationAccessContext | undefined

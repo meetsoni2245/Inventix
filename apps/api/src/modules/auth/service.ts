@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import type { NewUser, User } from '../../db/schema';
 import { env } from '../../config/env';
-import { ConflictError, NotFoundError, isSqliteConstraintError } from '../../utils/errors';
+import { ConflictError, UnauthorizedError, isSqliteConstraintError } from '../../utils/errors';
 import * as repository from './repository';
 
 type DbInstance = typeof db;
@@ -59,13 +59,13 @@ export async function loginUser(
   const user = await repository.findByEmail(email.trim().toLowerCase(), database);
 
   if (!user || user.isActive !== 1) {
-    throw new NotFoundError('Invalid email or password');
+    throw new UnauthorizedError('Invalid email or password');
   }
 
   const validPassword = await bcrypt.compare(password, user.passwordHash);
 
   if (!validPassword) {
-    throw new NotFoundError('Invalid email or password');
+    throw new UnauthorizedError('Invalid email or password');
   }
 
   const token = jwt.sign(

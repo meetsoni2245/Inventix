@@ -1,4 +1,3 @@
-// TODO: Forecasts schema
 import { z } from 'zod';
 
 export const createForecastSchema = z.object({

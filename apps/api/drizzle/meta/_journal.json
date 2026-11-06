@@ -43,6 +43,21 @@
       "when": 1793546964218,
       "tag": "0005_tenant_suppliers",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1793613970743,
+      "tag": "0006_add_sale_transactions_and_items",
+      "breakpoints": true
+    }
+    ,
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1795000000000,
+      "tag": "0007_add_purchase_order_items_and_po_fields",
+      "breakpoints": true
     }
   ]
 }

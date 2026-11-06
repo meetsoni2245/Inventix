@@ -1,5 +1,10 @@
 import { tenantApiFetch } from '../../lib/api';
-import type { CreateSaleInput, Sale } from '../../types';
+import type {
+  CreateSaleInput,
+  Sale,
+  CheckoutSaleInput,
+  CheckoutResult,
+} from '../../types';
 
 // All sales endpoints are tenant‑aware and require the selected organization ID.
 // The UI supplies the organization ID via the OrganizationContext hook.
@@ -27,6 +32,16 @@ export async function createSale(
   input: CreateSaleInput
 ): Promise<Sale> {
   return tenantApiFetch<Sale>('/api/sales', organizationId, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export async function checkout(
+  organizationId: string,
+  input: CheckoutSaleInput
+): Promise<CheckoutResult> {
+  return tenantApiFetch<CheckoutResult>('/api/sales/checkout', organizationId, {
     method: 'POST',
     body: JSON.stringify(input),
   });

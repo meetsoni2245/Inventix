@@ -1,13 +1,16 @@
 import { Router, type RequestHandler } from 'express';
 import {
+  BUSINESS_ROUTER_MOUNTS,
   mountContainedBusinessRouters,
   type BusinessRouterExclusion,
+  type BusinessRouterName,
   type BusinessRouters,
 } from '../middleware/business-access';
 
 export interface ApiRouteDependencies {
   authenticate: RequestHandler;
   businessRouters: BusinessRouters;
+  organizationScopedRouters?: Partial<Pick<BusinessRouters, BusinessRouterName>>;
   organizationRouter?: Router;
   tenantProductsRouter?: Router;
   tenantInventoryRouter?: Router;
@@ -34,6 +37,9 @@ export function createApiRouter(dependencies: ApiRouteDependencies): Router {
     }
     if (dependencies.tenantPurchaseOrdersRouter) {
       containedRoutes.push('purchaseOrders');
+    }
+    for (const name of Object.keys(dependencies.organizationScopedRouters ?? {}) as BusinessRouterName[]) {
+      containedRoutes.push(name);
     }
     mountContainedBusinessRouters(
       router,
@@ -62,6 +68,10 @@ export function createApiRouter(dependencies: ApiRouteDependencies): Router {
         dependencies.authenticate,
         dependencies.tenantSalesRouter
       );
+    }
+    for (const [name, scopedRouter] of Object.entries(dependencies.organizationScopedRouters ?? {}) as Array<[BusinessRouterName, Router]>) {
+      const mount = BUSINESS_ROUTER_MOUNTS.find(([routeName]) => routeName === name);
+      if (mount) router.use(mount[1], dependencies.authenticate, scopedRouter);
     }
 
   } else if (

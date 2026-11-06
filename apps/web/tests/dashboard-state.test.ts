@@ -29,7 +29,7 @@ function deferred<T>() {
 }
 
 describe("dashboard organization data ownership", () => {
-  it("loads only tenant-aware products and inventory for the selected organization", async () => {
+  it("loads all tenant-aware dashboard data for the selected organization", async () => {
     const calls: string[] = [];
     const data = await loadDashboardTenantData(
       "org-b",
@@ -41,11 +41,24 @@ describe("dashboard organization data ownership", () => {
         calls.push(`inventory:${organizationId}`);
         return ["inventory"];
       },
+      async (organizationId) => { calls.push(`sales:${organizationId}`); return ["sale"]; },
+      async (organizationId) => { calls.push(`suppliers:${organizationId}`); return ["supplier"]; },
+      async (organizationId) => { calls.push(`purchase-orders:${organizationId}`); return ["order"]; },
+      async (organizationId) => { calls.push(`returns:${organizationId}`); return ["return"]; },
+      async (organizationId) => { calls.push(`stock-events:${organizationId}`); return ["event"]; },
     );
 
-    assert.deepEqual(calls, ["products:org-b", "inventory:org-b"]);
+    assert.deepEqual(calls, [
+      "products:org-b", "inventory:org-b", "sales:org-b", "suppliers:org-b",
+      "purchase-orders:org-b", "returns:org-b", "stock-events:org-b",
+    ]);
     assert.deepEqual(data.products, { status: "fulfilled", value: ["product"] });
     assert.deepEqual(data.inventory, { status: "fulfilled", value: ["inventory"] });
+    assert.deepEqual(data.sales, { status: "fulfilled", value: ["sale"] });
+    assert.deepEqual(data.suppliers, { status: "fulfilled", value: ["supplier"] });
+    assert.deepEqual(data.purchaseOrders, { status: "fulfilled", value: ["order"] });
+    assert.deepEqual(data.returns, { status: "fulfilled", value: ["return"] });
+    assert.deepEqual(data.stockEvents, { status: "fulfilled", value: ["event"] });
   });
 
   it("uses explicit unavailable placeholders instead of fabricated metrics", () => {

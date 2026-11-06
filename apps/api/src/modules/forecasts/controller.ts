@@ -1,15 +1,22 @@
-// TODO: Forecasts controller
 import type { NextFunction, Request, Response } from 'express';
 import { createForecastSchema } from './schema';
 import * as service from './service';
+import type { OrganizationRequest } from '../../middleware/organization-context';
+import { NotFoundError } from '../../utils/errors';
+
+function getOrganization(req: Request) {
+    const organization = (req as OrganizationRequest).organization;
+    if (!organization) throw new NotFoundError('Organization not found');
+    return organization;
+}
 
 export async function getForecasts(
-    _req: Request,
+    req: Request,
     res: Response,
     next: NextFunction
 ): Promise<void> {
     try {
-        const forecasts = await service.getForecasts();
+        const forecasts = await service.getForecasts(getOrganization(req));
         res.status(200).json(forecasts);
     } catch (error) {
         next(error);
@@ -22,7 +29,7 @@ export async function getForecastById(
     next: NextFunction
 ): Promise<void> {
     try {
-        const forecast = await service.getForecastById(String(req.params.id));
+        const forecast = await service.getForecastById(String(req.params.id), getOrganization(req));
         res.status(200).json(forecast);
     } catch (error) {
         next(error);
@@ -36,7 +43,7 @@ export async function getForecastsByProductId(
 ): Promise<void> {
     try {
         const forecasts = await service.getForecastsByProductId(
-            String(req.params.productId)
+            String(req.params.productId), getOrganization(req)
         );
         res.status(200).json(forecasts);
     } catch (error) {
@@ -51,7 +58,7 @@ export async function createForecast(
 ): Promise<void> {
     try {
         const input = createForecastSchema.parse(req.body);
-        const forecast = await service.createForecast(input);
+        const forecast = await service.createForecast(input, getOrganization(req));
         res.status(201).json(forecast);
     } catch (error) {
         next(error);
@@ -64,7 +71,7 @@ export async function deleteForecast(
     next: NextFunction
 ): Promise<void> {
     try {
-        const forecast = await service.deleteForecast(String(req.params.id));
+        const forecast = await service.deleteForecast(String(req.params.id), getOrganization(req));
         res.status(200).json(forecast);
     } catch (error) {
         next(error);

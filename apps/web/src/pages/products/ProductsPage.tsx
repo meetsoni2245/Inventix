@@ -14,7 +14,7 @@ import {
   getOrganizationContextMessage,
 } from "../../features/organization/selection";
 import { getInventory } from "../../services/api/inventory";
-import { createProduct, getProducts } from "../../services/api/products";
+import { createProduct, deleteProduct, getProducts, updateProduct } from "../../services/api/products";
 import type { CreateProductInput, InventoryItem, Product } from "../../types";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardHeader } from "../../components/ui/Card";
@@ -87,9 +87,12 @@ function ProductsForOrganization({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [editingProductId, setEditingProductId] = useState<string | null>(null);
+  const [deleteConfirmationId, setDeleteConfirmationId] = useState<string | null>(null);
+  const [deletingProductId, setDeletingProductId] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const mountedRef = useRef(true);
-  const canCreate = canManageProducts(role);
+  const canManage = canManageProducts(role);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -169,50 +172,95 @@ function ProductsForOrganization({
     setValidationErrors({});
     setIsSaving(true);
     try {
-      const { refreshedData, refreshError } = await createProductAndReload(
-        organizationId,
-        validation.input,
-        createProduct,
-        (id) => loadProductsPageData(id, getProducts, getInventory),
-      );
-      if (!mountedRef.current) return;
-
-      setForm(EMPTY_FORM);
-      setNotice("Product created.");
-      if (refreshedData) {
-        setPageState({
-          organizationId,
-          ...refreshedData,
-          isLoading: false,
-          productsError: null,
-          productsAuthorizationError: false,
-        });
+      if (editingProductId) {
+        const updated = await updateProduct(organizationId, editingProductId, validation.input);
+        if (!mountedRef.current) return;
+        setPageState((current) => current?.organizationId === organizationId
+          ? { ...current, products: current.products.map((product) => product.id === updated.id ? updated : product) }
+          : current);
+        setNotice("Product updated.");
       } else {
-        setPageState((current) => {
-          const currentOrganizationState =
-            current?.organizationId === organizationId ? current : null;
-          return {
-            organizationId,
-            products: currentOrganizationState?.products ?? [],
-            inventory: currentOrganizationState?.inventory ?? null,
-            inventoryError: currentOrganizationState?.inventoryError ?? null,
-            inventoryAuthorizationError:
-              currentOrganizationState?.inventoryAuthorizationError ?? false,
-            isLoading: false,
-            productsError: `Product created, but the catalogue could not be refreshed: ${getRequestErrorMessage(refreshError)}`,
-            productsAuthorizationError: isAuthorizationError(refreshError),
-          };
-        });
+        const { product, refreshedData, refreshError } = await createProductAndReload(
+          organizationId,
+          validation.input,
+          createProduct,
+          (id) => loadProductsPageData(id, getProducts, getInventory),
+        );
+        if (!mountedRef.current) return;
+        setNotice("Product created.");
+        if (refreshedData) {
+          setPageState({ organizationId, ...refreshedData, isLoading: false, productsError: null, productsAuthorizationError: false });
+        } else {
+          setPageState((current) => {
+            const currentOrganizationState = current?.organizationId === organizationId ? current : null;
+            return {
+              organizationId,
+              products: currentOrganizationState?.products ?? [product],
+              inventory: currentOrganizationState?.inventory ?? null,
+              inventoryError: currentOrganizationState?.inventoryError ?? null,
+              inventoryAuthorizationError: currentOrganizationState?.inventoryAuthorizationError ?? false,
+              isLoading: false,
+              productsError: `Product created, but the catalogue could not be refreshed: ${getRequestErrorMessage(refreshError)}`,
+              productsAuthorizationError: isAuthorizationError(refreshError),
+            };
+          });
+        }
       }
+      setEditingProductId(null);
+      setForm(EMPTY_FORM);
     } catch (error) {
       if (!mountedRef.current) return;
       setSubmitError(
         error instanceof ApiError && (error.status === 401 || error.status === 403)
-          ? `You are not authorized to create products. ${error.message}`
+          ? `You are not authorized to ${editingProductId ? "update" : "create"} products. ${error.message}`
           : getRequestErrorMessage(error),
       );
     } finally {
       if (mountedRef.current) setIsSaving(false);
+    }
+  }
+
+  function beginEdit(product: Product) {
+    setEditingProductId(product.id);
+    setForm({
+      name: product.name,
+      sku: product.sku,
+      unitPrice: (product.unitPriceInCents / 100).toFixed(2),
+      description: product.description ?? "",
+      category: product.category ?? "",
+      barcode: product.barcode ?? "",
+    });
+    setValidationErrors({});
+    setSubmitError(null);
+    setNotice(null);
+  }
+
+  function cancelEdit() {
+    setEditingProductId(null);
+    setForm(EMPTY_FORM);
+    setValidationErrors({});
+    setSubmitError(null);
+  }
+
+  async function confirmDelete(product: Product) {
+    if (deletingProductId) return;
+    setDeletingProductId(product.id);
+    setSubmitError(null);
+    setNotice(null);
+    try {
+      await deleteProduct(organizationId, product.id);
+      if (!mountedRef.current) return;
+      setPageState((current) => current?.organizationId === organizationId
+        ? { ...current, products: current.products.filter((item) => item.id !== product.id) }
+        : current);
+      setDeleteConfirmationId(null);
+      if (editingProductId === product.id) cancelEdit();
+      setNotice("Product deleted.");
+    } catch (error) {
+      if (!mountedRef.current) return;
+      setSubmitError(getRequestErrorMessage(error));
+    } finally {
+      if (mountedRef.current) setDeletingProductId(null);
     }
   }
 
@@ -240,9 +288,9 @@ function ProductsForOrganization({
 
       {notice && <p className="products-notice" role="status">{notice}</p>}
 
-      {canCreate && (
+      {canManage && (
         <Card>
-          <CardHeader title="Add a product" />
+          <CardHeader title={editingProductId ? "Edit product" : "Add a product"} />
           <CardContent>
             <form className="products-form" onSubmit={onSubmit} noValidate>
               <div className="products-form-grid">
@@ -292,8 +340,9 @@ function ProductsForOrganization({
               </div>
               {submitError && <p className="products-error" role="alert">{submitError}</p>}
               <Button type="submit" isLoading={isSaving}>
-                Create product
+                {editingProductId ? "Save changes" : "Create product"}
               </Button>
+              {editingProductId && <Button type="button" variant="outline" disabled={isSaving} onClick={cancelEdit}>Cancel edit</Button>}
             </form>
           </CardContent>
         </Card>
@@ -334,7 +383,7 @@ function ProductsForOrganization({
           )}
           {!loading && !visibleState?.productsError && products.length === 0 && (
             <p className="products-empty">
-              No products yet. {canCreate ? "Use the form above to add one." : ""}
+              No products yet. {canManage ? "Use the form above to add one." : ""}
             </p>
           )}
           {!loading && !visibleState?.productsError && products.length > 0 && (
@@ -347,6 +396,7 @@ function ProductsForOrganization({
                     <th scope="col">Category</th>
                     <th scope="col">Unit price</th>
                     <th scope="col">Stock</th>
+                    {canManage && <th scope="col">Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -358,6 +408,14 @@ function ProductsForOrganization({
                       inventoryLoaded={
                         visibleState !== null && visibleState.inventory !== null
                       }
+                      canManage={canManage}
+                      deleteConfirmation={deleteConfirmationId === product.id}
+                      isDeleting={deletingProductId === product.id}
+                      isBusy={isSaving || deletingProductId !== null}
+                      onEdit={() => beginEdit(product)}
+                      onRequestDelete={() => setDeleteConfirmationId(product.id)}
+                      onConfirmDelete={() => void confirmDelete(product)}
+                      onCancelDelete={() => setDeleteConfirmationId(null)}
                     />
                   ))}
                 </tbody>
@@ -412,10 +470,26 @@ function ProductRow({
   product,
   inventory,
   inventoryLoaded,
+  canManage,
+  deleteConfirmation,
+  isDeleting,
+  isBusy,
+  onEdit,
+  onRequestDelete,
+  onConfirmDelete,
+  onCancelDelete,
 }: {
   product: Product;
   inventory: InventoryItem | null;
   inventoryLoaded: boolean;
+  canManage: boolean;
+  deleteConfirmation: boolean;
+  isDeleting: boolean;
+  isBusy: boolean;
+  onEdit: () => void;
+  onRequestDelete: () => void;
+  onConfirmDelete: () => void;
+  onCancelDelete: () => void;
 }) {
   let stock = "Inventory unavailable";
   if (inventoryLoaded && !inventory) stock = "Inventory record unavailable";
@@ -430,8 +504,19 @@ function ProductRow({
       <td>{product.category || "—"}</td>
       <td>{currencyFormat.format(product.unitPriceInCents / 100)}</td>
       <td>{stock}</td>
+      {canManage && <td><div className="inventory-row-actions">
+        <Button type="button" size="sm" variant="outline" disabled={isBusy} onClick={onEdit}>Edit</Button>
+        {deleteConfirmation ? <>
+          <Button type="button" size="sm" variant="danger" isLoading={isDeleting} disabled={isSavingOrDeleting(isBusy, isDeleting)} onClick={onConfirmDelete}>Confirm</Button>
+          <Button type="button" size="sm" variant="outline" disabled={isDeleting} onClick={onCancelDelete}>Cancel</Button>
+        </> : <Button type="button" size="sm" variant="danger" disabled={isBusy} onClick={onRequestDelete}>Delete</Button>}
+      </div></td>}
     </tr>
   );
+}
+
+function isSavingOrDeleting(isBusy: boolean, isDeleting: boolean): boolean {
+  return isBusy && !isDeleting;
 }
 
 function retryProductsLoad(

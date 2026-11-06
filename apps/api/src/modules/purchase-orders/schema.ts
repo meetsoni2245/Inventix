@@ -1,42 +1,73 @@
-// TODO: Purchase-orders schema
 import { z } from 'zod';
+
+const purchaseOrderStatusSchema = z.enum([
+  'draft',
+  'pending',
+  'partially_received',
+  'received',
+  'cancelled',
+]);
+
+export const createPurchaseOrderItemSchema = z.object({
+  productId: z.string().uuid('Product ID must be a valid UUID'),
+  orderedQuantity: z.number().int().min(1, 'Ordered quantity must be >= 1'),
+  unitPriceInCents: z.number().int().min(0, 'Unit price must be >= 0'),
+});
 
 export const createPurchaseOrderSchema = z.object({
   supplierId: z.string().uuid('Supplier ID must be a valid UUID'),
-  productId: z.string().uuid('Product ID must be a valid UUID'),
-  quantity: z.number().int('Quantity must be an integer').min(1, 'Quantity must be >= 1'),
-  unitPriceInCents: z
-    .number()
-    .int('Unit price must be an integer')
-    .min(0, 'Unit price must be >= 0'),
-  totalPriceInCents: z
-    .number()
-    .int('Total price must be an integer')
-    .min(0, 'Total price must be >= 0'),
-  status: z.string().min(1, 'Status must not be empty').optional(),
+  items: z.array(createPurchaseOrderItemSchema).min(1, 'At least one purchase order item is required'),
+  status: purchaseOrderStatusSchema.optional(),
   orderedAt: z.string().optional(),
   expectedAt: z.string().optional(),
+}).superRefine((input, context) => {
+  const productIds = new Set<string>();
+  for (const [index, item] of input.items.entries()) {
+    if (productIds.has(item.productId)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['items', index, 'productId'],
+        message: 'A product may appear only once in a purchase order',
+      });
+    }
+    productIds.add(item.productId);
+  }
 });
 
 export const updatePurchaseOrderSchema = z.object({
-  quantity: z
-    .number()
-    .int('Quantity must be an integer')
-    .min(1, 'Quantity must be >= 1')
-    .optional(),
-  unitPriceInCents: z
-    .number()
-    .int('Unit price must be an integer')
-    .min(0, 'Unit price must be >= 0')
-    .optional(),
-  totalPriceInCents: z
-    .number()
-    .int('Total price must be an integer')
-    .min(0, 'Total price must be >= 0')
-    .optional(),
-  status: z.string().min(1, 'Status must not be empty').optional(),
+  quantity: z.number().int().min(1).optional(),
+  unitPriceInCents: z.number().int().min(0).optional(),
+  totalPriceInCents: z.number().int().min(0).optional(),
+  status: purchaseOrderStatusSchema.optional(),
   expectedAt: z.string().optional(),
 });
 
+export const receivePurchaseOrderItemSchema = z.object({
+  purchaseOrderItemId: z.string().uuid('Purchase order item ID must be a valid UUID'),
+  acceptedQuantity: z.number().int().min(0),
+  rejectedQuantity: z.number().int().min(0),
+}).refine((item) => item.acceptedQuantity + item.rejectedQuantity > 0, {
+  message: 'At least one received or rejected unit is required',
+  path: ['acceptedQuantity'],
+});
+
+export const receivePurchaseOrderSchema = z.object({
+  items: z.array(receivePurchaseOrderItemSchema).min(1, 'At least one receipt item is required'),
+}).superRefine((input, context) => {
+  const itemIds = new Set<string>();
+  for (const [index, item] of input.items.entries()) {
+    if (itemIds.has(item.purchaseOrderItemId)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['items', index, 'purchaseOrderItemId'],
+        message: 'A purchase order item may appear only once per receipt',
+      });
+    }
+    itemIds.add(item.purchaseOrderItemId);
+  }
+});
+
 export type CreatePurchaseOrderInput = z.infer<typeof createPurchaseOrderSchema>;
+export type CreatePurchaseOrderItemInput = z.infer<typeof createPurchaseOrderItemSchema>;
 export type UpdatePurchaseOrderInput = z.infer<typeof updatePurchaseOrderSchema>;
+export type ReceivePurchaseOrderInput = z.infer<typeof receivePurchaseOrderSchema>;

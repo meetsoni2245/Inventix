@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, apiFetch } from '../../lib/api';
+import { ApiError, tenantApiFetch } from '../../lib/api';
 import { getProducts } from '../../services/api/products';
 import { useOrganization } from '../../features/organization/OrganizationContext';
 import {
@@ -390,8 +390,9 @@ export function InsightsPage() {
     setAnalysis(null);
 
     try {
-      const data = await apiFetch<Record<string, unknown>>(
+      const data = await tenantApiFetch<Record<string, unknown>>(
         `/api/ai/${requestedKind}/${encodeURIComponent(requestedProductId)}`,
+        requestedOrganizationId,
         {
           method: 'POST',
           body: JSON.stringify({}),

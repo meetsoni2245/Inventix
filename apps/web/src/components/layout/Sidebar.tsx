@@ -15,11 +15,14 @@ export function Sidebar() {
     { label: 'Dashboard', to: '/dashboard', enabled: true },
     { label: 'Products', to: '/products', enabled: true },
     { label: 'Inventory', to: '/inventory', enabled: true },
+    { label: 'Stock Events', to: '/stock-events', enabled: true },
     { label: 'Sales', to: '/sales', enabled: true },
+    { label: 'POS', to: '/pos', enabled: true },
     { label: 'Suppliers', to: '/suppliers', enabled: true },
-    { label: 'Returns', to: '/returns', enabled: false },
+    { label: 'Returns', to: '/returns', enabled: true },
+    { label: 'Replenishment', to: '/replenishments', enabled: true },
     { label: 'AI Insights', to: '/insights', enabled: true },
-    { label: 'Purchase Orders', to: '/purchase-orders', enabled: false },
+    { label: 'Purchase Orders', to: '/purchase-orders', enabled: true },
   ];
 
   return (

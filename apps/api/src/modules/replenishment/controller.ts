@@ -1,18 +1,25 @@
-// TODO: Replenishment controller
 import type { NextFunction, Request, Response } from 'express';
 import {
     createReplenishmentSchema,
     updateReplenishmentSchema,
 } from './schema';
 import * as service from './service';
+import type { OrganizationRequest } from '../../middleware/organization-context';
+import { NotFoundError } from '../../utils/errors';
+
+function getOrganization(req: Request) {
+    const organization = (req as OrganizationRequest).organization;
+    if (!organization) throw new NotFoundError('Organization not found');
+    return organization;
+}
 
 export async function getReplenishments(
-    _req: Request,
+    req: Request,
     res: Response,
     next: NextFunction
 ): Promise<void> {
     try {
-        const replenishments = await service.getReplenishments();
+        const replenishments = await service.getReplenishments(getOrganization(req));
         res.status(200).json(replenishments);
     } catch (error) {
         next(error);
@@ -26,7 +33,7 @@ export async function getReplenishmentById(
 ): Promise<void> {
     try {
         const replenishment = await service.getReplenishmentById(
-            String(req.params.id)
+            String(req.params.id), getOrganization(req)
         );
         res.status(200).json(replenishment);
     } catch (error) {
@@ -41,7 +48,7 @@ export async function getReplenishmentsByProductId(
 ): Promise<void> {
     try {
         const replenishments = await service.getReplenishmentsByProductId(
-            String(req.params.productId)
+            String(req.params.productId), getOrganization(req)
         );
         res.status(200).json(replenishments);
     } catch (error) {
@@ -56,7 +63,7 @@ export async function createReplenishment(
 ): Promise<void> {
     try {
         const input = createReplenishmentSchema.parse(req.body);
-        const replenishment = await service.createReplenishment(input);
+        const replenishment = await service.createReplenishment(input, getOrganization(req));
         res.status(201).json(replenishment);
     } catch (error) {
         next(error);
@@ -72,7 +79,8 @@ export async function updateReplenishment(
         const input = updateReplenishmentSchema.parse(req.body);
         const replenishment = await service.updateReplenishment(
             String(req.params.id),
-            input
+            input,
+            getOrganization(req)
         );
         res.status(200).json(replenishment);
     } catch (error) {
@@ -87,9 +95,17 @@ export async function deleteReplenishment(
 ): Promise<void> {
     try {
         const replenishment = await service.deleteReplenishment(
-            String(req.params.id)
+            String(req.params.id), getOrganization(req)
         );
         res.status(200).json(replenishment);
+    } catch (error) {
+        next(error);
+    }
+}
+
+export async function getReplenishmentSuggestions(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+        res.status(200).json(await service.getReplenishmentSuggestions(getOrganization(req)));
     } catch (error) {
         next(error);
     }
