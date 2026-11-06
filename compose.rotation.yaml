@@ -1,0 +1,11 @@
+services:
+  ai-service:
+    environment:
+      - AI_SERVICE_JWT_PREVIOUS_SECRET_FILE=/run/secrets/ai_service_jwt_previous_secret
+    secrets:
+      - ai_service_jwt_secret
+      - ai_service_jwt_previous_secret
+
+secrets:
+  ai_service_jwt_previous_secret:
+    file: ${AI_SERVICE_JWT_PREVIOUS_SECRET_FILE:?AI_SERVICE_JWT_PREVIOUS_SECRET_FILE must point to the previous secret file during rotation}

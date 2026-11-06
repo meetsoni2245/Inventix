@@ -115,6 +115,18 @@ after(async () => {
 });
 
 describe('production Express construction and route registration', () => {
+  it('rejects oversized JSON before routing with a clear 413 response', async () => {
+    const response = await fetch(`${baseUrl}/api/does-not-exist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ padding: 'x'.repeat(1_100_000) }),
+    });
+    assert.equal(response.status, 413);
+    assert.deepEqual(await response.json(), {
+      error: { message: 'Request body exceeds the 1 MB limit' },
+    });
+  });
+
   it('denies unauthenticated business requests before any business handler executes', async () => {
     for (const [name, path] of BUSINESS_ROUTER_MOUNTS) {
       const operation = routeOperations[name];

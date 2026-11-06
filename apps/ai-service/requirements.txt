@@ -6,4 +6,5 @@ pandas
 scikit-learn
 pytest>=7.0
 httpx>=0.24
+PyJWT>=2.8,<3.0
 

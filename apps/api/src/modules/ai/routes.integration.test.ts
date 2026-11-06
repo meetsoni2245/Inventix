@@ -24,6 +24,7 @@ let authenticate: (req: unknown, res: unknown, next: () => void) => unknown;
 let errorHandler: unknown;
 let envModule: { JWT_SECRET: string; AI_SERVICE_URL: string };
 let originalFetch: typeof globalThis.fetch;
+let aiCallCount = 0;
 
 let server: ReturnType<typeof createServer> | undefined;
 let port: number | undefined;
@@ -148,6 +149,8 @@ before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = 'database/test-integration.db';
   process.env.AI_SERVICE_URL = 'http://localhost:8000';
+  process.env.JWT_SECRET = 'integration-user-signing-secret-at-least-32-bytes';
+  process.env.AI_SERVICE_JWT_SECRET = 'integration-ai-service-secret-at-least-32-bytes';
 
   ({ sqlite: database } = await import('../../db'));
   ({ default: aiRouter } = await import('./routes'));
@@ -167,6 +170,15 @@ before(async () => {
       if (!value.startsWith(envModule.AI_SERVICE_URL)) {
         return originalFetch(url, init);
       }
+      aiCallCount += 1;
+      const headers = new Headers(init?.headers);
+      const serviceJwt = headers.get('Authorization')?.replace(/^Bearer /, '');
+      assert.ok(serviceJwt, 'Express must attach a service JWT');
+      const serviceClaims = jwt.verify(serviceJwt, process.env.AI_SERVICE_JWT_SECRET!, {
+        algorithms: ['HS256'], issuer: 'inventix-api', audience: 'inventix-ai-service',
+      }) as jwt.JwtPayload;
+      assert.equal(serviceClaims.sub, 'inventix-api');
+      assert.equal(serviceClaims.organization_id, headers.get('X-Organization-ID'));
       if (value.includes('/forecast')) {
         return new Response(JSON.stringify({ forecast: [1, 2, 3], evaluation: { mae: 0.5 } }), {
           status: 200,
@@ -213,6 +225,7 @@ describe('AI routes integration tests', () => {
   let productA: string;
 
   beforeEach(async () => {
+    aiCallCount = 0;
     organizationA = randomUUID();
     userA = randomUUID();
     createOrganization(organizationA, 'Org A');
@@ -265,16 +278,27 @@ describe('AI routes integration tests', () => {
   it('rejects requests without authentication', async () => {
     const res = await request('POST', `/api/ai/forecast/${productA}`, { forecastHorizonDays: 7 }, undefined, organizationA);
     assert.equal(res.status, 401, 'Should reject unauthenticated requests');
+    assert.equal(aiCallCount, 0, 'Unauthenticated requests must not reach the AI client');
   });
 
   it('rejects requests without organization context', async () => {
     const res = await request('POST', `/api/ai/forecast/${productA}`, { forecastHorizonDays: 7 }, tokenFor(userA), undefined);
     assert.equal(res.status, 400, 'Should reject requests without organization context');
+    assert.equal(aiCallCount, 0);
   });
 
   it('rejects requests with invalid organization', async () => {
     const res = await request('POST', `/api/ai/forecast/${productA}`, { forecastHorizonDays: 7 }, tokenFor(userA), randomUUID());
     assert.equal(res.status, 404, 'Should reject invalid organization');
+    assert.equal(aiCallCount, 0);
+  });
+
+  it('does not call the AI client for a user without active organization membership', async () => {
+    const nonMemberId = randomUUID();
+    createUser(nonMemberId);
+    const res = await request('POST', `/api/ai/forecast/${productA}`, { forecastHorizonDays: 7 }, tokenFor(nonMemberId), organizationA);
+    assert.equal(res.status, 404);
+    assert.equal(aiCallCount, 0);
   });
 
   it('rate limit is shared across all AI endpoints (forecast, stockout, replenishment)', async () => {

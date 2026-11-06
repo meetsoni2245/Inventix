@@ -7,10 +7,12 @@
  */
 import { env } from '../config/env';
 import { AppError } from './errors';
+import { createAiServiceToken } from './ai-service-token';
 
 interface AiServiceRequestOptions {
   path: string;
   body: unknown;
+  organizationId: string;
   timeoutMs?: number;
 }
 
@@ -48,8 +50,14 @@ function formatAiDetail(detail: unknown): string {
  * message if the AI service is unreachable or returns an error.
  */
 export async function callAiService<T = unknown>(options: AiServiceRequestOptions): Promise<T> {
-  const { path, body, timeoutMs = env.AI_REQUEST_TIMEOUT_MS } = options;
+  const { path, body, organizationId, timeoutMs = env.AI_REQUEST_TIMEOUT_MS } = options;
   const url = `${env.AI_SERVICE_URL}${path}`;
+  let serviceToken: string;
+  try {
+    serviceToken = createAiServiceToken(organizationId);
+  } catch {
+    throw new AppError('AI service authentication is unavailable', 503);
+  }
 
   const controller = new AbortController();
   let timedOut = false;
@@ -60,7 +68,11 @@ export async function callAiService<T = unknown>(options: AiServiceRequestOption
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${serviceToken}`,
+        'X-Organization-ID': organizationId,
+      },
       body: JSON.stringify(body),
       signal: controller.signal,
     });

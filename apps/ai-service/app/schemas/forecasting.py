@@ -11,8 +11,9 @@ Strictly adheres to Task 3 requirements:
   using chronological holdout dates.
 """
 
+from datetime import date as CalendarDate
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 
 from app.schemas.dataset import PreparedDemandDataset
 
@@ -30,7 +31,7 @@ class DailyForecastPoint(BaseModel):
             "database and inventory ordering constraints."
         ),
     )
-    predictedQuantityFloat: float = Field(
+    predictedQuantityFloat: FiniteFloat = Field(
         ge=0.0,
         description=(
             "Exact non-negative fractional predicted quantity, preserving continuous "
@@ -38,15 +39,26 @@ class DailyForecastPoint(BaseModel):
         ),
     )
 
+    @field_validator("date")
+    @classmethod
+    def validate_calendar_date(cls, value: str) -> str:
+        try:
+            parsed = CalendarDate.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("date must be formatted as YYYY-MM-DD") from exc
+        if parsed.isoformat() != value:
+            raise ValueError("date must be formatted as YYYY-MM-DD")
+        return value
+
 
 class EvaluationMetrics(BaseModel):
     """Statistical accuracy metrics evaluated on chronological holdout actuals."""
 
     model_config = ConfigDict(extra="forbid")
 
-    mae: float = Field(ge=0.0, description="Mean Absolute Error")
-    rmse: float = Field(ge=0.0, description="Root Mean Squared Error")
-    wape: float | None = Field(
+    mae: FiniteFloat = Field(ge=0.0, description="Mean Absolute Error")
+    rmse: FiniteFloat = Field(ge=0.0, description="Root Mean Squared Error")
+    wape: FiniteFloat | None = Field(
         default=None,
         ge=0.0,
         description=(
@@ -101,13 +113,26 @@ class ModelEvaluationComparison(BaseModel):
         default=None,
         description="Model with lower MAE on the holdout period.",
     )
-    maeImprovement: float | None = Field(
+    maeImprovement: FiniteFloat | None = Field(
         default=None,
         description=(
             "baselineMetrics.mae minus modelMetrics.mae. "
             "Positive values indicate the selected model outperformed the naive baseline."
         ),
     )
+
+
+class AdvancedEvaluationSummary(BaseModel):
+    """Finite aggregate metrics from comparable walk-forward folds, when available."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    primaryMetric: Literal["wape", "mae", "rmse"] | None = None
+    mae: FiniteFloat | None = Field(default=None, ge=0.0)
+    rmse: FiniteFloat | None = Field(default=None, ge=0.0)
+    wape: FiniteFloat | None = Field(default=None, ge=0.0)
+    comparableFoldCount: int = Field(ge=0)
+    explanation: str
 
 
 class ProductForecast(BaseModel):
@@ -145,6 +170,25 @@ class ProductForecast(BaseModel):
     evaluation: ModelEvaluationComparison | None = Field(
         default=None,
         description="Chronological holdout validation results comparing model against naive baseline.",
+    )
+    selectionStatus: Literal[
+        "selected", "insufficient_evidence", "no_eligible_candidate", "incomparable_evaluations"
+    ] | None = Field(
+        default=None,
+        description="Advanced selector outcome; null when advanced selection could not run.",
+    )
+    selectedModel: str | None = Field(
+        default=None,
+        description="Advanced champion, only when the selector actually selected a model.",
+    )
+    advancedEvaluation: "AdvancedEvaluationSummary | None" = None
+    fallbackUsed: bool = Field(
+        default=False,
+        description="True when predictions came from a selector fallback or basic moving average.",
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description="Warnings or explanation notes from advanced selection and fallback handling.",
     )
     notes: list[str] = Field(
         default_factory=list,

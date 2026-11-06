@@ -1,0 +1,87 @@
+{
+  "generated_at_utc": "2026-11-06T14:29:22.484276+00:00",
+  "synthetic_only": true,
+  "method": "paired active handler calls, alternating legacy and optimized order; input fixture built outside timing",
+  "scenarios": [
+    {
+      "products": 1,
+      "history_days": 30,
+      "repeats": 5,
+      "order_alternated": true,
+      "legacy_mean_ms": 332.4099399964325,
+      "legacy_median_ms": 324.3757000309415,
+      "optimized_mean_ms": 315.1052799890749,
+      "optimized_median_ms": 307.94039997272193,
+      "mean_latency_change_percent": -5.205819058101369,
+      "legacy_python_peak_bytes_max": 239181,
+      "optimized_python_peak_bytes_max": 162878,
+      "forecast_response_equal_each_pair": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "products": 25,
+      "history_days": 30,
+      "repeats": 5,
+      "order_alternated": true,
+      "legacy_mean_ms": 9349.268420005683,
+      "legacy_median_ms": 10090.341400005855,
+      "optimized_mean_ms": 8849.0851399838,
+      "optimized_median_ms": 10305.659499950707,
+      "mean_latency_change_percent": -5.3499723994616,
+      "legacy_python_peak_bytes_max": 551444,
+      "optimized_python_peak_bytes_max": 547761,
+      "forecast_response_equal_each_pair": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "products": 1,
+      "history_days": 365,
+      "repeats": 5,
+      "order_alternated": true,
+      "legacy_mean_ms": 4143.604880012572,
+      "legacy_median_ms": 3494.23020001268,
+      "optimized_mean_ms": 2553.6993600195274,
+      "optimized_median_ms": 2583.4104000241496,
+      "mean_latency_change_percent": -38.370104438824306,
+      "legacy_python_peak_bytes_max": 852464,
+      "optimized_python_peak_bytes_max": 785930,
+      "forecast_response_equal_each_pair": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "products": 1,
+      "history_days": 730,
+      "repeats": 5,
+      "order_alternated": true,
+      "legacy_mean_ms": 5123.231220000889,
+      "legacy_median_ms": 5011.947399994824,
+      "optimized_mean_ms": 3482.4354400043376,
+      "optimized_median_ms": 3508.5766999982297,
+      "mean_latency_change_percent": -32.02658067804847,
+      "legacy_python_peak_bytes_max": 1255929,
+      "optimized_python_peak_bytes_max": 1243027,
+      "forecast_response_equal_each_pair": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    }
+  ]
+}

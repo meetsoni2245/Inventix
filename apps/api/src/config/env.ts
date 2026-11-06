@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { DEFAULT_DATABASE_PATH } from './database-path';
 import { loadEnvironmentFiles } from './env-loader';
 import { resolveJwtSecret } from './jwt-secret';
+import { resolveAiServiceSecret } from './ai-service-secret';
 
 loadEnvironmentFiles();
 
@@ -23,6 +24,10 @@ const envSchema = z.object({
     .string()
     .url('AI_SERVICE_URL must be a valid URL')
     .default('http://localhost:8000'),
+  AI_SERVICE_JWT_SECRET: z.string().min(32).optional(),
+  AI_SERVICE_JWT_SECRET_FILE: z.string().trim().min(1).optional(),
+  AI_SERVICE_JWT_ISSUER: z.string().trim().min(1).default('inventix-api'),
+  AI_SERVICE_JWT_AUDIENCE: z.string().trim().min(1).default('inventix-ai-service'),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
   AI_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   AI_USER_REQUESTS_PER_WINDOW: z.coerce.number().int().positive().default(30),
@@ -40,8 +45,29 @@ if (!_env.success) {
   throw new Error('Invalid environment variables');
 }
 
+const resolvedJwtSecret = resolveJwtSecret(_env.data.NODE_ENV, _env.data.JWT_SECRET);
+let resolvedAiServiceSecret: string | undefined;
+try {
+  resolvedAiServiceSecret = resolveAiServiceSecret(
+    _env.data.AI_SERVICE_JWT_SECRET,
+    _env.data.AI_SERVICE_JWT_SECRET_FILE
+  );
+} catch {
+  console.error('Invalid environment variables: AI_SERVICE_JWT_SECRET');
+  throw new Error('Invalid environment variables');
+}
+if (_env.data.NODE_ENV === 'production' && !resolvedAiServiceSecret) {
+  console.error('Invalid environment variables: AI_SERVICE_JWT_SECRET');
+  throw new Error('Invalid environment variables');
+}
+if (resolvedAiServiceSecret && resolvedAiServiceSecret === resolvedJwtSecret) {
+  console.error('Invalid environment variables: AI_SERVICE_JWT_SECRET');
+  throw new Error('Invalid environment variables');
+}
+
 export const env = {
   ..._env.data,
-  JWT_SECRET: resolveJwtSecret(_env.data.NODE_ENV, _env.data.JWT_SECRET),
+  JWT_SECRET: resolvedJwtSecret,
+  AI_SERVICE_JWT_SECRET: resolvedAiServiceSecret,
 };
 export type Env = typeof env;

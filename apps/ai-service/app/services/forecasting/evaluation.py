@@ -31,7 +31,7 @@ from app.services.forecasting.models.exponential_smoothing import (
 )
 from app.services.forecasting.models.random_forest import forecast_random_forest
 from app.services.forecasting.models.seasonal_naive import forecast_seasonal_naive
-from app.services.forecasting.service import forecast_demand
+from app.services.forecasting.service import DEFAULT_WINDOW_DAYS, forecast_demand
 
 DEFAULT_EVAL_HORIZON_DAYS: int = 7
 DEFAULT_NUM_FOLDS: int = 3
@@ -53,6 +53,8 @@ class FoldEvaluationMetrics:
     actualDemandSum: float
     predictedDemandSum: float
     foldNotes: list[str] = field(default_factory=list)
+    absoluteErrorSum: float | None = None
+    squaredErrorSum: float | None = None
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,9 @@ class CandidateModelEvaluation:
     actualDemandSum: float
     folds: list[FoldEvaluationMetrics]
     reason: str | None = None
+    absoluteErrorSum: float | None = None
+    squaredErrorSum: float | None = None
+    predictedDemandSum: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -154,6 +159,8 @@ def evaluate_models_walk_forward(
         "random_forest",
     ),
     eval_horizon_days: int = DEFAULT_EVAL_HORIZON_DAYS,
+    window_days: int = DEFAULT_WINDOW_DAYS,
+    _regularized_dataframe: pd.DataFrame | None = None,
     num_folds: int = DEFAULT_NUM_FOLDS,
     min_train_days: int = DEFAULT_MIN_TRAIN_DAYS,
     stockout_periods: Sequence[StockoutPeriod | Mapping[str, Any]] | None = None,
@@ -181,14 +188,16 @@ def evaluate_models_walk_forward(
     missing_date_policy : 'impute_zero' | 'exclude'
         Handling of unrecorded days in validation actuals.
     """
-    _validate_parameters(eval_horizon_days, num_folds, min_train_days)
+    _validate_parameters(eval_horizon_days, num_folds, min_train_days, window_days)
 
     # 1. Regularize entire series into continuous daily UTC DataFrame
-    reg_df = regularize_daily_series(
-        series=series,
-        product_id=product_id,
-        missing_date_policy=missing_date_policy,
-    )
+    reg_df = _regularized_dataframe
+    if reg_df is None:
+        reg_df = regularize_daily_series(
+            series=series,
+            product_id=product_id,
+            missing_date_policy=missing_date_policy,
+        )
 
     resolved_pid = str(reg_df["productId"].iloc[0]) if not reg_df.empty else (product_id or "unknown-product")
     notes: list[str] = []
@@ -253,6 +262,7 @@ def evaluate_models_walk_forward(
             reg_df=reg_df,
             fold_splits=fold_splits,
             eval_horizon_days=eval_horizon_days,
+            window_days=window_days,
             stockout_periods=stockout_periods,
             stockout_dates=stockout_dates,
             missing_date_policy=missing_date_policy,
@@ -291,6 +301,7 @@ def _evaluate_single_candidate(
     reg_df: pd.DataFrame,
     fold_splits: list[dict[str, Any]],
     eval_horizon_days: int,
+    window_days: int,
     stockout_periods: Sequence[StockoutPeriod | Mapping[str, Any]] | None,
     stockout_dates: set[str],
     missing_date_policy: Literal["impute_zero", "exclude"],
@@ -336,6 +347,7 @@ def _evaluate_single_candidate(
                 train_series=train_series,
                 train_slice_df=train_slice_df,
                 horizon_days=eval_horizon_days,
+                window_days=window_days,
                 stockout_periods=stockout_periods,
                 missing_date_policy=missing_date_policy,
                 censor_confirmed_stockouts=censor_confirmed_stockouts,
@@ -403,6 +415,8 @@ def _evaluate_single_candidate(
                 actualDemandSum=round(f_actual_sum, 4),
                 predictedDemandSum=round(f_pred_sum, 4),
                 foldNotes=fold_notes,
+                absoluteErrorSum=float(sum(abs(y - yh) for y, yh in zip(fold_actuals, fold_predictions))),
+                squaredErrorSum=float(sum((y - yh) ** 2 for y, yh in zip(fold_actuals, fold_predictions))),
             )
         )
 
@@ -448,6 +462,9 @@ def _evaluate_single_candidate(
         actualDemandSum=round(total_actual_sum, 4),
         folds=fold_metrics_list,
         reason=None,
+        absoluteErrorSum=float(sum(all_abs_errors)),
+        squaredErrorSum=float(sum(all_sq_errors)),
+        predictedDemandSum=round(sum(f.predictedDemandSum for f in fold_metrics_list), 4),
     )
 
 
@@ -460,6 +477,7 @@ def _dispatch_model_prediction(
     train_series: ProductDemandSeries,
     train_slice_df: pd.DataFrame,
     horizon_days: int,
+    window_days: int,
     stockout_periods: Sequence[StockoutPeriod | Mapping[str, Any]] | None,
     missing_date_policy: Literal["impute_zero", "exclude"],
     censor_confirmed_stockouts: bool,
@@ -470,7 +488,7 @@ def _dispatch_model_prediction(
         resp = forecast_demand(
             data=train_series,
             forecast_horizon_days=horizon_days,
-            window_days=7,
+            window_days=window_days,
             missing_date_policy=missing_date_policy,
             run_evaluation=False,
         )
@@ -566,11 +584,13 @@ def _df_to_product_demand_series(df: pd.DataFrame) -> ProductDemandSeries:
 
     observations = [
         DemandObservation(
-            date=str(row["date"]),
-            observedQuantity=int(round(float(row["observed_quantity"]))),
+            date=str(observation_date),
+            observedQuantity=int(round(float(quantity))),
             saleCount=1,
         )
-        for _, row in valid_rows.iterrows()
+        for observation_date, quantity in valid_rows[["date", "observed_quantity"]].itertuples(
+            index=False, name=None
+        )
     ]
 
     first_date = str(df["date"].iloc[0])
@@ -663,13 +683,15 @@ def _empty_evaluation_result(
     )
 
 
-def _validate_parameters(horizon: int, folds: int, min_train: int) -> None:
+def _validate_parameters(horizon: int, folds: int, min_train: int, window_days: int) -> None:
     if horizon < 1:
         raise ValueError(f"eval_horizon_days must be >= 1, got {horizon}")
     if folds < 1:
         raise ValueError(f"num_folds must be >= 1, got {folds}")
     if min_train < 1:
         raise ValueError(f"min_train_days must be >= 1, got {min_train}")
+    if window_days < 1:
+        raise ValueError(f"window_days must be >= 1, got {window_days}")
 
 
 def _validate_metric_inputs(actuals: Sequence[float], predictions: Sequence[float]) -> None:

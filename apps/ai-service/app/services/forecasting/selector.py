@@ -165,12 +165,10 @@ def _aggregate_over_folds(
 ) -> tuple[float | None, float | None, float | None, int]:
     """Aggregate MAE, RMSE, WAPE over a list of folds.
 
-    MAE and RMSE are arithmetic means of the per‑fold values (ignoring ``None``
-    and any non‑finite or negative values).  WAPE is aggregated using the
-    cross‑fold sum of absolute errors divided by the sum of actual demand, then
-    expressed as a percentage.  Because the per‑fold ``wape`` field is already
-    rounded, the resulting aggregate inherits that rounding limitation – this
-    limitation is documented here.
+    When exact error sums are present, MAE and RMSE are observation-weighted
+    across the comparable folds and WAPE uses the exact cross-fold absolute
+    error sum. Legacy manually constructed folds without error sums retain the
+    historical mean/per-fold-WAPE approximation.
     """
 
     mae_vals = [
@@ -183,18 +181,30 @@ def _aggregate_over_folds(
         for f in folds
         if f.rmse is not None and f.rmse >= 0 and math.isfinite(f.rmse)
     ]
+    has_exact_errors = all(f.absoluteErrorSum is not None and f.squaredErrorSum is not None for f in folds)
     total_abs_error = 0.0
     total_actual = 0.0
-    for f in folds:
-        if (
-            f.wape is not None
-            and f.wape >= 0
-            and math.isfinite(f.wape)
-            and f.actualDemandSum is not None
-            and f.actualDemandSum > 0
-        ):
-            total_abs_error += (f.wape / 100.0) * f.actualDemandSum
-            total_actual += f.actualDemandSum
+    if has_exact_errors:
+        total_abs_error = sum(
+            f.absoluteErrorSum for f in folds
+            if f.absoluteErrorSum is not None and math.isfinite(f.absoluteErrorSum) and f.absoluteErrorSum >= 0
+        )
+        total_actual = sum(
+            f.actualDemandSum for f in folds
+            if math.isfinite(f.actualDemandSum) and f.actualDemandSum >= 0
+        )
+    else:
+        # Compatibility for callers/tests constructing pre-diagnostic fold records.
+        for f in folds:
+            if (
+                f.wape is not None
+                and f.wape >= 0
+                and math.isfinite(f.wape)
+                and f.actualDemandSum is not None
+                and f.actualDemandSum > 0
+            ):
+                total_abs_error += (f.wape / 100.0) * f.actualDemandSum
+                total_actual += f.actualDemandSum
     if total_actual > 0:
         wape_agg = round((total_abs_error / total_actual) * 100.0, 2)
     else:
@@ -207,8 +217,17 @@ def _aggregate_over_folds(
     def _mean(vals: Sequence[float]) -> float | None:
         return round(sum(vals) / len(vals), 4) if vals else None
 
-    mae = _mean(mae_vals)
-    rmse = _mean(rmse_vals)
+    if has_exact_errors and observations > 0:
+        absolute_error = total_abs_error
+        squared_error = sum(
+            f.squaredErrorSum for f in folds
+            if f.squaredErrorSum is not None and math.isfinite(f.squaredErrorSum) and f.squaredErrorSum >= 0
+        )
+        mae = round(absolute_error / observations, 4)
+        rmse = round(math.sqrt(squared_error / observations), 4)
+    else:
+        mae = _mean(mae_vals)
+        rmse = _mean(rmse_vals)
     return (mae, rmse, wape_agg, observations)
 
 # ---------------------------------------------------------------------------

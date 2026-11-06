@@ -1,0 +1,79 @@
+{
+  "generated_at_utc": "2026-11-06T14:25:00.559729+00:00",
+  "synthetic_only": true,
+  "method": "paired active handler calls, alternating legacy and optimized order; input fixture built outside timing",
+  "scenarios": [
+    {
+      "products": 1,
+      "history_days": 30,
+      "repeats": 3,
+      "order_alternated": true,
+      "legacy_mean_ms": 368.4230999982295,
+      "legacy_median_ms": 347.7320999954827,
+      "optimized_mean_ms": 374.0639999935714,
+      "optimized_median_ms": 321.78910000948235,
+      "mean_latency_change_percent": 1.5310929188123712,
+      "legacy_python_peak_bytes_max": 237487,
+      "optimized_python_peak_bytes_max": 163481,
+      "forecast_response_equal_each_pair": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "products": 25,
+      "history_days": 30,
+      "repeats": 3,
+      "order_alternated": true,
+      "legacy_mean_ms": 8225.385466668135,
+      "legacy_median_ms": 8328.954600030556,
+      "optimized_mean_ms": 9111.115499981679,
+      "optimized_median_ms": 9462.66389999073,
+      "mean_latency_change_percent": 10.768249547730058,
+      "legacy_python_peak_bytes_max": 567629,
+      "optimized_python_peak_bytes_max": 548720,
+      "forecast_response_equal_each_pair": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "products": 1,
+      "history_days": 365,
+      "repeats": 3,
+      "order_alternated": true,
+      "legacy_mean_ms": 2097.5375333218835,
+      "legacy_median_ms": 2082.1056999848224,
+      "optimized_mean_ms": 1592.8145333115633,
+      "optimized_median_ms": 1596.5408000047319,
+      "mean_latency_change_percent": -24.062644505387574,
+      "legacy_python_peak_bytes_max": 851758,
+      "optimized_python_peak_bytes_max": 786527,
+      "forecast_response_equal_each_pair": [
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "products": 1,
+      "history_days": 730,
+      "repeats": 3,
+      "order_alternated": true,
+      "legacy_mean_ms": 3416.730633354746,
+      "legacy_median_ms": 3379.704600025434,
+      "optimized_mean_ms": 2283.436766670396,
+      "optimized_median_ms": 2295.0201999628916,
+      "mean_latency_change_percent": -33.16895559810682,
+      "legacy_python_peak_bytes_max": 1256041,
+      "optimized_python_peak_bytes_max": 1243391,
+      "forecast_response_equal_each_pair": [
+        true,
+        true,
+        true
+      ]
+    }
+  ]
+}

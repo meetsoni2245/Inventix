@@ -42,7 +42,9 @@ export function createApp(dependencies: AppDependencies) {
     })
   );
 
-  app.use(express.json());
+  // Public API request bodies contain small validated command payloads. Keep an
+  // explicit ingress cap so oversized JSON is rejected before JSON parsing.
+  app.use(express.json({ limit: '1mb' }));
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', service: 'inventix-api' });

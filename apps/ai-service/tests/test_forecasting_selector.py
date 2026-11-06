@@ -9,7 +9,11 @@ from app.services.forecasting.evaluation import (
     CandidateModelEvaluation,
     FoldEvaluationMetrics,
 )
-from app.services.forecasting.selector import select_champion, ModelSelectionResult
+from app.services.forecasting.selector import (
+    ModelSelectionResult,
+    _aggregate_over_folds,
+    select_champion,
+)
 
 # ---------------------------------------------------------------------------
 # Helper factories
@@ -88,6 +92,28 @@ def build_evaluation(models: list[CandidateModelEvaluation]) -> WalkForwardEvalu
         models={m.modelName: m for m in models},
         notes=[],
     )
+
+
+def test_common_fold_metrics_are_observation_weighted_and_use_exact_errors():
+    folds = [
+        FoldEvaluationMetrics(
+            foldIndex=0, forecastOrigin="2023-01-01", validationStartDate="2023-01-02",
+            validationEndDate="2023-01-02", mae=100, rmse=100, wape=100,
+            evaluatedObservations=1, actualDemandSum=100, predictedDemandSum=0,
+            absoluteErrorSum=100, squaredErrorSum=10_000,
+        ),
+        FoldEvaluationMetrics(
+            foldIndex=1, forecastOrigin="2023-01-02", validationStartDate="2023-01-03",
+            validationEndDate="2023-01-05", mae=2 / 3, rmse=(2 / 3) ** 0.5,
+            wape=66.67, evaluatedObservations=3, actualDemandSum=3, predictedDemandSum=3,
+            absoluteErrorSum=2, squaredErrorSum=2,
+        ),
+    ]
+    mae, rmse, wape, observations = _aggregate_over_folds(folds)
+    assert observations == 4
+    assert mae == 25.5
+    assert rmse == pytest.approx((10_002 / 4) ** 0.5, abs=0.0001)
+    assert wape == round(102 / 103 * 100, 2)
 
 # ---------------------------------------------------------------------------
 # Core selector behaviour tests (updated to satisfy min_successful_folds=2)

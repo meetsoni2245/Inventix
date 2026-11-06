@@ -46,6 +46,7 @@ export async function forecastProduct(
 
   return callAiService({
     path: '/forecast',
+    organizationId,
     body: {
       sales,
       forecastHorizonDays: input.forecastHorizonDays ?? 7,
@@ -69,6 +70,7 @@ export async function analyzeStockout(
 
   return callAiService({
     path: '/stockout',
+    organizationId,
     body: {
       sales,
       stockEvents,
@@ -91,6 +93,7 @@ export async function recommendReplenishment(
   // Advisory only: never persist recommendations or mutate inventory / purchase orders.
   return callAiService({
     path: '/replenishment',
+    organizationId,
     body: {
       sales,
       stockEvents,

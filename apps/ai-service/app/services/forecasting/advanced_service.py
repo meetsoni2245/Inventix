@@ -73,6 +73,7 @@ class AdvancedForecastResult:
     explanation: str
     predictions: List[DailyForecastPoint]
     notes: List[str] | None = None
+    candidate_failure_count: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +84,7 @@ def _dispatch_full_model(
     model_name: str,
     series: ProductDemandSeries,
     horizon_days: int,
+    window_days: int,
     stockout_periods: Sequence[Mapping[str, Any]] | None,
     missing_date_policy: Literal["impute_zero", "exclude"],
     censor_confirmed_stockouts: bool,
@@ -98,7 +100,7 @@ def _dispatch_full_model(
         resp = forecast_demand(
             data=series,
             forecast_horizon_days=horizon_days,
-            window_days=DEFAULT_WINDOW_DAYS,
+            window_days=window_days,
             missing_date_policy=missing_date_policy,
             run_evaluation=False,
         )
@@ -160,6 +162,8 @@ def forecast_product_advanced(
     series: ProductDemandSeries | pd.DataFrame | Sequence[Mapping[str, Any]] | None,
     *,
     horizon: int = 7,
+    eval_horizon_days: int | None = None,
+    window_days: int = DEFAULT_WINDOW_DAYS,
     stockout_periods: Sequence[Mapping[str, Any]] | None = None,
     missing_date_policy: Literal["impute_zero", "exclude"] = "impute_zero",
     censor_confirmed_stockouts: bool = True,
@@ -177,6 +181,13 @@ def forecast_product_advanced(
     stockout metadata, so its predictions may include zero‑sales days during
     stockout periods.
     """
+    # Regularize once and share this immutable full-history frame with evaluation
+    # and final fitting. Fold-specific slices remain constructed by the evaluator.
+    reg_df: pd.DataFrame = regularize_daily_series(
+        series,
+        missing_date_policy=missing_date_policy,
+    )
+
     # 1️⃣ Run walk‑forward evaluation using the existing engine
     evaluation: WalkForwardEvaluationResult = evaluate_models_walk_forward(
         series,
@@ -187,7 +198,11 @@ def forecast_product_advanced(
             "holt_linear",
             "random_forest",
         ),
-        eval_horizon_days=horizon,
+        eval_horizon_days=(
+            eval_horizon_days if eval_horizon_days is not None else horizon
+        ),
+        window_days=window_days,
+        _regularized_dataframe=reg_df,
         missing_date_policy=missing_date_policy,
         censor_confirmed_stockouts=censor_confirmed_stockouts,
         censor_suspected_stockouts=censor_suspected_stockouts,
@@ -202,13 +217,7 @@ def forecast_product_advanced(
     # 3️⃣ Determine which model (if any) should be used for the final forecast
     model_to_use: str | None = selection.selected_model or selection.fallback_model
 
-    # 4️⃣ Build a regularised DataFrame for the full history and convert back to
-    #    ``ProductDemandSeries`` for model dispatch.
-    reg_df: pd.DataFrame = regularize_daily_series(
-        series,
-        missing_date_policy=missing_date_policy,
-        product_id=evaluation.productId,
-    )
+    # 4️⃣ Convert the shared regularized history to model input.
     full_series: ProductDemandSeries = _df_to_product_demand_series(reg_df)
 
     # 5️⃣ Generate the final forecast (or empty list if no model is eligible)
@@ -218,6 +227,7 @@ def forecast_product_advanced(
             model_name=model_to_use,
             series=full_series,
             horizon_days=horizon,
+            window_days=window_days,
             stockout_periods=stockout_periods,
             missing_date_policy=missing_date_policy,
             censor_confirmed_stockouts=censor_confirmed_stockouts,
@@ -236,4 +246,7 @@ def forecast_product_advanced(
         explanation=selection.explanation,
         predictions=predictions,
         notes=[selection.explanation] if selection.explanation else None,
+        candidate_failure_count=sum(
+            model.status == "failed" for model in evaluation.models.values()
+        ),
     )
