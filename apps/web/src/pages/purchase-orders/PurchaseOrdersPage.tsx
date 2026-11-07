@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useOrganization } from '../../features/organization/OrganizationContext';
 import { canLoadTenantDashboard, getOrganizationContextMessage } from '../../features/organization/selection';
 import { getProducts } from '../../services/api/products';
@@ -29,27 +29,40 @@ export default function PurchaseOrdersPage() {
   const [receipts, setReceipts] = useState<Record<string, Record<string, ReceiptLine>>>({});
   const [error, setError] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
   const canWrite = selectedOrganization?.role === 'Owner' || selectedOrganization?.role === 'Manager';
 
   const refresh = useCallback(async () => {
-    if (!organizationId) return;
+    const generation = ++requestGeneration.current;
+    if (!organizationId) {
+      setProducts([]); setSuppliers([]); setOrders([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const [nextProducts, nextSuppliers, nextOrders] = await Promise.all([
         getProducts(organizationId), getSuppliers(organizationId), getPurchaseOrders(organizationId),
       ]);
+      if (requestGeneration.current !== generation) return;
       setProducts(nextProducts);
       setSuppliers(nextSuppliers);
       setOrders(nextOrders);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not load purchase orders.');
+      if (requestGeneration.current === generation) setError(cause instanceof Error ? cause.message : 'Could not load purchase orders.');
     } finally {
-      setLoading(false);
+      if (requestGeneration.current === generation) setLoading(false);
     }
   }, [organizationId]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    setProducts([]); setSuppliers([]); setOrders([]);
+    setLines([]); setSupplierId(''); setDraftProductId('');
+    setReceipts({}); setError(null); setDraftError(null); setSaving(false); setReceivingId(null);
+    void refresh();
+    return () => { requestGeneration.current += 1; };
+  }, [refresh]);
 
   if (!canLoadTenantDashboard(status, organizationId) || !organizationId || !selectedOrganization) {
     return <section className="products-page"><h1>Purchase Orders</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view purchase orders.'}</p></section>;
@@ -77,15 +90,17 @@ export default function PurchaseOrdersPage() {
   async function submitOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canWrite || saving || !supplierId || lines.length === 0) return;
+    const generation = requestGeneration.current;
     setSaving(true);
     setError(null);
     try {
       const input: CreatePurchaseOrderInput = { supplierId, items: lines, status: 'pending' };
       await createPurchaseOrder(activeOrganizationId, input);
+      if (requestGeneration.current !== generation) return;
       setLines([]);
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not create purchase order.');
+      if (requestGeneration.current === generation) setError(cause instanceof Error ? cause.message : 'Could not create purchase order.');
     } finally {
       setSaving(false);
     }
@@ -93,6 +108,7 @@ export default function PurchaseOrdersPage() {
 
   async function receive(order: PurchaseOrder) {
     if (!canWrite || receivingId || (order.status !== 'pending' && order.status !== 'partially_received')) return;
+    const generation = requestGeneration.current;
     const entered = receipts[order.id] ?? {};
     const invalidLine = order.items.find((item) => {
       const line = entered[item.id] ?? { acceptedQuantity: 0, rejectedQuantity: 0 };
@@ -118,10 +134,11 @@ export default function PurchaseOrdersPage() {
     try {
       const input: ReceivePurchaseOrderInput = { items };
       await receivePurchaseOrder(activeOrganizationId, order.id, input);
+      if (requestGeneration.current !== generation) return;
       setReceipts((current) => ({ ...current, [order.id]: {} }));
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not receive purchase order.');
+      if (requestGeneration.current === generation) setError(cause instanceof Error ? cause.message : 'Could not receive purchase order.');
     } finally {
       setReceivingId(null);
     }

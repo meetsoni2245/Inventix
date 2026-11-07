@@ -147,7 +147,7 @@ async function request(
 
 before(async () => {
   process.env.NODE_ENV = 'test';
-  process.env.DATABASE_URL = 'database/test-integration.db';
+  process.env.DATABASE_URL = ':memory:';
   process.env.AI_SERVICE_URL = 'http://localhost:8000';
   process.env.JWT_SECRET = 'integration-user-signing-secret-at-least-32-bytes';
   process.env.AI_SERVICE_JWT_SECRET = 'integration-ai-service-secret-at-least-32-bytes';

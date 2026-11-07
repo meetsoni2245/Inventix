@@ -1,13 +1,13 @@
 
 import { FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { apiFetch } from '../../lib/api';
-import { setToken } from '../../lib/auth';
+import { useAuth } from '../../features/auth/AuthContext';
 
 const MIN_PASSWORD = 8;
 
 export default function RegisterPage() {
   const navigate = useNavigate();
+  const { register } = useAuth();
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -42,22 +42,11 @@ export default function RegisterPage() {
     setLoading(true);
 
     try {
-      const result = await apiFetch('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify({ name, email, password }),
-      });
+      await register({ name, email, password });
 
-      // Adapt this if your API returns its token differently.
-      if (
-        result &&
-        typeof result === 'object' &&
-        'token' in result &&
-        typeof result.token === 'string'
-      ) {
-        setToken(result.token);
-      }
-
-      navigate('/dashboard', { replace: true });
+      // Registration does not authenticate the new user. Send them to the
+      // sign-in form instead of navigating into a protected page.
+      navigate('/login', { replace: true, state: { registered: true } });
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Registration failed.'

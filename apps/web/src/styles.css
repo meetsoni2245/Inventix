@@ -2162,6 +2162,14 @@ button:disabled {
 .po-item-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 0; }
 .po-item-row > span { min-width: min(100%, 20rem); flex: 1; overflow-wrap: anywhere; }
 .replenishment-request > span { min-width: 0; overflow-wrap: anywhere; }
+.replenishment-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 10px 16px; padding: 12px 0; border-bottom: 1px solid #e8edf4; }
+.replenishment-entry > div:first-child { min-width: 0; }
+.replenishment-entry p { margin: 0 0 6px; overflow-wrap: anywhere; }
+.replenishment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.replenishment-edit { grid-column: 1 / -1; display: grid; gap: 12px; padding: 14px; border-radius: 8px; background: #f8fafc; }
+.replenishment-edit label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
+.replenishment-edit input, .replenishment-edit textarea { width: 100%; max-width: 32rem; }
+.replenishment-success { color: #187044; }
 .request-reason,
 .scanner-active-note { color: #64748b; font-size: 13px; }
 .returns-page form { display: grid; gap: 12px; }
@@ -2175,6 +2183,7 @@ button:disabled {
 .barcode-scanner video { width: 100%; max-height: 18rem; border-radius: 9px; background: #111827; object-fit: contain; }
 .barcode-scanner p { margin: 0; line-height: 1.5; }
 .barcode-scanner button { min-height: 42px; padding: 8px 14px; border: 0; border-radius: 7px; color: #fff; background: #2563eb; font: inherit; font-weight: 600; cursor: pointer; }
+.barcode-scanner video { min-height: 12rem; }
 
 .po-order-heading,
 .po-line,
@@ -2208,4 +2217,8 @@ button:disabled {
   .pos-cart-line-total { grid-column: 1 / 2; text-align: left; }
   .pos-cart-line > button { grid-column: 3; grid-row: 1 / span 2; }
   .po-order-heading { align-items: flex-start; flex-direction: column; }
+  .replenishment-entry { grid-template-columns: minmax(0, 1fr); }
+  .replenishment-edit { grid-column: 1; }
 }
+
+:where(button, input, select, textarea, a):focus-visible { outline: 3px solid #60a5fa; outline-offset: 2px; }

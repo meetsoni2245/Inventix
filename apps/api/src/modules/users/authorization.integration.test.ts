@@ -342,7 +342,7 @@ describe('user management authorization (IDOR/BOLA)', () => {
     // Set the test environment before importing db-touching modules so the
     // database guard opens the dedicated test database, not the dev database.
     process.env.NODE_ENV = 'test';
-    process.env.DATABASE_URL = 'database/test-integration.db';
+    process.env.DATABASE_URL = ':memory:';
 
     // Dynamic imports after env vars are set so db/index.ts opens the test DB.
     ({ sqlite: database } = await import('../../db'));

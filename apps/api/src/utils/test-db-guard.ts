@@ -157,6 +157,12 @@ export function resolveTestDatabasePath(options?: TestDatabaseGuardTestOptions):
     );
   }
 
+  // SQLite's private in-memory database is safe for isolated integration
+  // runs and never aliases a persistent database or creates a filesystem file.
+  if (raw.trim() === ':memory:') {
+    return ':memory:';
+  }
+
   const resolved = path.resolve(REPO_ROOT, raw.trim());
 
   if (resolved !== TEST_DB_PATH) {

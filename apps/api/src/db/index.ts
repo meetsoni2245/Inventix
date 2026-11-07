@@ -34,7 +34,7 @@ if (dbDir && dbDir !== '.' && !fs.existsSync(dbDir)) {
 
 export const sqlite = new Database(dbPath);
 console.log('[DB DIAGNOSTIC]', {
-  databasePath: path.resolve(dbPath),
+  databasePath: dbPath === ':memory:' ? ':memory:' : path.resolve(dbPath),
   nodeEnv: process.env.NODE_ENV,
   databaseUrlConfigured: process.env.DATABASE_URL !== undefined,
 });

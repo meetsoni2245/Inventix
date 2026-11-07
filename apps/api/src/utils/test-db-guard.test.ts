@@ -66,6 +66,12 @@ describe('resolveTestDatabasePath', () => {
     });
   });
 
+  it('accepts a private in-memory test database without resolving a filesystem path', () => {
+    withDatabaseUrl(':memory:', () => {
+      assert.equal(resolveTestDatabasePath(), ':memory:');
+    });
+  });
+
   it('is independent of the shell current working directory', () => {
     for (const directory of [os.tmpdir(), path.dirname(TEST_DB_DIR), originalCwd]) {
       withDatabaseUrl('database/test-integration.db', () => {

@@ -1,26 +1,11 @@
+import { BarcodeFormat, DecodeHintType } from '@zxing/library';
+import { BrowserMultiFormatReader } from '@zxing/browser';
+import type { IScannerControls } from '@zxing/browser';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../lib/api';
 import { getProductByBarcode } from '../services/api/products';
 import { Modal } from './ui/Modal';
 import type { Product } from '../types';
-
-interface DetectedBarcode {
-  rawValue: string;
-}
-
-interface BarcodeDetectorLike {
-  detect(source: HTMLVideoElement): Promise<DetectedBarcode[]>;
-}
-
-interface BarcodeDetectorConstructor {
-  new (options: { formats: string[] }): BarcodeDetectorLike;
-}
-
-declare global {
-  interface Window {
-    BarcodeDetector?: BarcodeDetectorConstructor;
-  }
-}
 
 interface BarcodeScannerProps {
   organizationId: string | null;
@@ -31,6 +16,7 @@ interface BarcodeScannerProps {
 
 export function BarcodeScanner({ organizationId, isOpen, onClose, onProductFound }: BarcodeScannerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const controlsRef = useRef<IScannerControls | null>(null);
   const closeRef = useRef(onClose);
   const foundRef = useRef(onProductFound);
   const [message, setMessage] = useState('Starting camera…');
@@ -43,19 +29,24 @@ export function BarcodeScanner({ organizationId, isOpen, onClose, onProductFound
     if (!isOpen) return;
 
     let active = true;
-    let stream: MediaStream | undefined;
-    let frame = 0;
-    let detecting = false;
-    let lastDetectionAt = 0;
     let completed = false;
+    let controls: IScannerControls | null = null;
     setMessage('Starting camera…');
     setIsScanning(false);
 
     const stop = () => {
       active = false;
-      if (frame) cancelAnimationFrame(frame);
-      stream?.getTracks().forEach((track) => track.stop());
-      stream = undefined;
+      controls?.stop();
+      controlsRef.current?.stop();
+      controls = null;
+      controlsRef.current = null;
+      const video = videoRef.current;
+      if (video) {
+        const stream = video.srcObject;
+        if (stream instanceof MediaStream) stream.getTracks().forEach((track) => track.stop());
+        video.pause();
+        video.srcObject = null;
+      }
     };
 
     const run = async () => {
@@ -67,85 +58,60 @@ export function BarcodeScanner({ organizationId, isOpen, onClose, onProductFound
         setMessage('Camera access is not supported by this browser. Use product search instead.');
         return;
       }
-      const Detector = window.BarcodeDetector;
-      if (!Detector) {
-        setMessage('Barcode scanning is not supported by this browser. Use product search instead.');
-        return;
-      }
 
-      let detector: BarcodeDetectorLike;
+      const hints = new Map<DecodeHintType, unknown>();
+      hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+        BarcodeFormat.EAN_13,
+        BarcodeFormat.EAN_8,
+        BarcodeFormat.UPC_A,
+        BarcodeFormat.UPC_E,
+        BarcodeFormat.CODE_128,
+        BarcodeFormat.CODE_39,
+      ]);
+      const reader = new BrowserMultiFormatReader(hints, { delayBetweenScanAttempts: 250 });
       try {
-        detector = new Detector({
-          formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'qr_code'],
-        });
-      } catch {
-        setMessage('This device does not support the requested barcode formats. Use product search instead.');
-        return;
-      }
-
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: 'environment' } },
-        });
-      } catch (error) {
-        if (!active) return;
-        const name = error instanceof DOMException ? error.name : '';
-        setMessage(name === 'NotAllowedError' || name === 'SecurityError'
-          ? 'Camera permission was denied. Allow camera access or use product search.'
-          : name === 'NotFoundError'
-            ? 'No camera was found on this device. Use product search instead.'
-            : 'Camera could not be started. Use product search instead.');
-        return;
-      }
-
-      const video = videoRef.current;
-      if (!active || !video) {
-        stop();
-        return;
-      }
-      video.srcObject = stream;
-      try {
-        await video.play();
-      } catch {
-        if (active) setMessage('Camera preview could not start. Use product search instead.');
-        return;
-      }
-      setIsScanning(true);
-      setMessage('Point the camera at a product barcode.');
-
-      const scan = async (timestamp: number) => {
-        if (!active || completed) return;
-        frame = requestAnimationFrame(scan);
-        if (detecting || timestamp - lastDetectionAt < 250 || !video.videoWidth) return;
-        detecting = true;
-        lastDetectionAt = timestamp;
-        try {
-          const results = await detector.detect(video);
-          const value = results.find((result) => result.rawValue.trim())?.rawValue.trim();
-          if (value && active && !completed) {
+        controls = await reader.decodeFromConstraints({ audio: false, video: { facingMode: { ideal: 'environment' } } }, videoRef.current ?? undefined, (result, error) => {
+          if (!active || completed) return;
+          if (result) {
+            const value = result.getText().trim();
+            if (!value) return;
             completed = true;
+            setIsScanning(false);
             setMessage(`Barcode ${value} found. Looking up product…`);
-            try {
-              const product = await getProductByBarcode(organizationId, value);
+            controls?.stop();
+            void getProductByBarcode(organizationId, value).then((product) => {
               if (!active) return;
               foundRef.current?.(product);
               closeRef.current();
-            } catch (error) {
+            }).catch((cause: unknown) => {
               if (!active) return;
-              setMessage(error instanceof ApiError && error.status === 404
+              setMessage(cause instanceof ApiError && cause.status === 404
                 ? `No product matches barcode ${value}. Search by name or SKU.`
                 : `Could not look up barcode ${value}. Search by name or SKU.`);
               completed = false;
-            }
+            });
+          } else if (error && error.name !== 'NotFoundException' && error.name !== 'ChecksumException' && error.name !== 'FormatException') {
+            setMessage('The barcode could not be read. Reposition it or use product search.');
           }
-        } catch {
-          if (active) setMessage('The barcode could not be read. Reposition it or use product search.');
-        } finally {
-          detecting = false;
+        });
+        if (!active) {
+          controls.stop();
+          return;
         }
-      };
-      frame = requestAnimationFrame(scan);
+        controlsRef.current = controls;
+        setIsScanning(true);
+        setMessage('Point the camera at an EAN, UPC, Code 128 or Code 39 barcode.');
+      } catch (cause) {
+        if (!active) return;
+        const name = cause instanceof DOMException ? cause.name : '';
+        setMessage(name === 'NotAllowedError' || name === 'SecurityError'
+          ? 'Camera permission was denied. Allow camera access or use product search.'
+          : name === 'NotFoundError' || name === 'DevicesNotFoundError'
+            ? 'No camera was found on this device. Use product search instead.'
+            : name === 'NotSupportedError'
+              ? 'Camera scanning is not supported in this browser or page context. Use product search.'
+              : 'Camera could not be started. Check camera permissions or use product search.');
+      }
     };
 
     void run();
@@ -158,11 +124,9 @@ export function BarcodeScanner({ organizationId, isOpen, onClose, onProductFound
     <Modal isOpen={isOpen} onClose={onClose} title="Barcode Scanner" maxWidth="md">
       <div className="barcode-scanner">
         <video ref={videoRef} muted playsInline aria-label="Barcode camera preview" />
-        <p role="status">{message}</p>
+        <p role="status" aria-live="polite">{message}</p>
         {isScanning && <p className="scanner-active-note">Camera is active while this scanner is open.</p>}
-        <button type="button" onClick={onClose}>
-          Close scanner
-        </button>
+        <button type="button" onClick={onClose}>Close scanner</button>
       </div>
     </Modal>
   );

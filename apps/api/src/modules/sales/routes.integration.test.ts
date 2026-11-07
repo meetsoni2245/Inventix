@@ -15,6 +15,7 @@ const migrationFiles = [
   '0003_tenant_products.sql',
   '0004_tenant_product_sku_index.sql',
   '0005_tenant_suppliers.sql',
+  '0006_add_sale_transactions_and_items.sql',
 ];
 const migrationsDirectory = path.resolve(__dirname, '../../../drizzle');
 
@@ -151,7 +152,7 @@ before(async () => {
   // NODE_ENV is "test". Set it before importing any db-touching module so the
   // development database is never used by tests.
   process.env.NODE_ENV = 'test';
-  process.env.DATABASE_URL = 'database/test-integration.db';
+  process.env.DATABASE_URL = ':memory:';
 
   ({ sqlite: database } = await import('../../db'));
   ({ default: salesRouter } = await import('./routes'));
@@ -211,6 +212,41 @@ describe('Sales mounted API', () => {
     assert.equal(quantityFor(productA), 7);
     assert.equal(countFor('stock_events', productA), 1);
     assert.equal(countFor('sales', productA), 1);
+  });
+
+  it('processes a multi-product cart through one checkout transaction and returns its receipt data', async () => {
+    const productOne = createProduct(organizationA, 10);
+    const productTwo = createProduct(organizationA, 7);
+    const result = await request('POST', '/sales/checkout', { items: [
+      { productId: productOne, quantity: 2 },
+      { productId: productTwo, quantity: 3 },
+    ] }, tokenFor(userA), organizationA);
+
+    assert.equal(result.status, 201);
+    assert.equal(result.body.items.length, 2);
+    assert.equal(result.body.transaction.totalPriceInCents, 1250);
+    assert.equal(quantityFor(productOne), 8);
+    assert.equal(quantityFor(productTwo), 4);
+    assert.equal(countFor('sales', productOne), 1);
+    assert.equal(countFor('sales', productTwo), 1);
+    assert.equal(countFor('stock_events', productOne), 1);
+    assert.equal(countFor('stock_events', productTwo), 1);
+    assert.equal(
+      (database.prepare('SELECT COUNT(*) AS count FROM sale_transactions WHERE id = ?')
+        .get(result.body.transaction.id) as { count: number }).count,
+      1
+    );
+
+    const receipt = await request(
+      'GET',
+      `/sales/transactions/${result.body.transaction.id}`,
+      undefined,
+      tokenFor(userA),
+      organizationA
+    );
+    assert.equal(receipt.status, 200);
+    assert.equal(receipt.body.transaction.id, result.body.transaction.id);
+    assert.equal(receipt.body.items.length, 2);
   });
 
   it('records the provided soldAt when given', async () => {

@@ -161,7 +161,7 @@ describe('production Express construction and route registration', () => {
 
     const guardedPurchaseOrders = await fetch(`${baseUrl}/api/purchase-orders`, {
       headers: {
-        Authorization: `******'ordinary-user')}`,
+        Authorization: `Bearer ${token('ordinary-user')}`,
         'x-organization-id': 'forged-organization',
       },
     });

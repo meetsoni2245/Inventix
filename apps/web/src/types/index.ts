@@ -284,7 +284,7 @@ export interface Replenishment {
   productId: string;
   recommendedQuantity: number;
   reason: string | null;
-  status: 'pending' | 'ordered' | 'completed' | string;
+  status: 'pending';
   createdAt: string;
   updatedAt: string;
 }

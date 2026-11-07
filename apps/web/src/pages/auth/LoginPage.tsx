@@ -1,9 +1,10 @@
 import { FormEvent, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../features/auth/AuthContext';
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -65,6 +66,9 @@ export function LoginPage() {
             <span className="login-mobile-brand">INVENTIX</span>
             <h1>Welcome back</h1>
             <p>Sign in to continue to your workspace.</p>
+            {location.state?.registered && (
+              <p role="status">Account created. Sign in to continue.</p>
+            )}
           </div>
 
           <form className="login-form" onSubmit={onSubmit}>

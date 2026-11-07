@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { ApiError } from '../../lib/api';
 import { useOrganization } from '../../features/organization/OrganizationContext';
 import { canLoadTenantDashboard, getOrganizationContextMessage } from '../../features/organization/selection';
@@ -26,26 +26,39 @@ export default function ReturnsPage() {
   const [saving, setSaving] = useState(false);
   const [transitioningId, setTransitioningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestGeneration = useRef(0);
 
   const refresh = useCallback(async () => {
-    if (!organizationId) return;
+    const generation = ++requestGeneration.current;
+    if (!organizationId) {
+      setProducts([]); setSales([]); setReturns([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const [nextProducts, nextSales, nextReturns] = await Promise.all([
         getProducts(organizationId), getSales(organizationId), getReturns(organizationId),
       ]);
+      if (requestGeneration.current !== generation) return;
       setProducts(nextProducts);
       setSales(nextSales);
       setReturns(nextReturns);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not load returns.');
+      if (requestGeneration.current === generation) setError(cause instanceof Error ? cause.message : 'Could not load returns.');
     } finally {
-      setLoading(false);
+      if (requestGeneration.current === generation) setLoading(false);
     }
   }, [organizationId]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    setProducts([]); setSales([]); setReturns([]); setLines([]);
+    setSelectedProductId(''); setReason(''); setQuantity(1);
+    setFormMessage(null); setError(null); setSaving(false); setTransitioningId(null);
+    void refresh();
+    return () => { requestGeneration.current += 1; };
+  }, [refresh]);
 
   const eligibleProducts = useMemo(() => {
     const sold = new Map<string, number>();
@@ -85,15 +98,17 @@ export default function ReturnsPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || lines.length === 0) return;
+    const generation = requestGeneration.current;
     setSaving(true);
     setError(null);
     try {
       await createReturn(activeOrganizationId, { items: lines, reason: reason.trim() || undefined });
+      if (requestGeneration.current !== generation) return;
       setLines([]);
       setReason('');
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not create return.');
+      if (requestGeneration.current === generation) setError(cause instanceof Error ? cause.message : 'Could not create return.');
     } finally {
       setSaving(false);
     }
@@ -101,13 +116,15 @@ export default function ReturnsPage() {
 
   async function transition(record: ReturnItem, nextStatus: ReturnItem['status']) {
     if (transitioningId) return;
+    const generation = requestGeneration.current;
     setTransitioningId(record.id);
     setError(null);
     try {
       await updateReturn(activeOrganizationId, record.id, { status: nextStatus });
+      if (requestGeneration.current !== generation) return;
       await refresh();
     } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : 'Could not update return.');
+      if (requestGeneration.current === generation) setError(cause instanceof ApiError ? cause.message : 'Could not update return.');
     } finally {
       setTransitioningId(null);
     }

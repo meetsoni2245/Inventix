@@ -48,6 +48,8 @@ const allMigrations = [
   '0003_tenant_products.sql',
   '0004_tenant_product_sku_index.sql',
   '0005_tenant_suppliers.sql',
+  '0006_add_sale_transactions_and_items.sql',
+  '0007_add_purchase_order_items_and_po_fields.sql',
 ];
 const jwtSecret = 'tenant-vertical-slice-test-secret-32';
 
@@ -589,10 +591,11 @@ describe('organization-owned products over authenticated API routes', () => {
     database
       .prepare(
         `INSERT INTO purchase_orders
-           (id, supplier_id, product_id, quantity, unit_price_in_cents, total_price_in_cents)
-           VALUES ('supplier-order', ?, ?, 1, 500, 500)`
+           (id, supplier_id, product_id, organization_id, po_number, subtotal_in_cents,
+            quantity, unit_price_in_cents, total_price_in_cents)
+           VALUES ('supplier-order', ?, ?, ?, 'PO-SUPPLIER-ORDER', 500, 1, 500, 500)`
       )
-      .run(created.id, product.id);
+      .run(created.id, product.id, organizationA.id);
 
     const blockedDelete = await fetch(`${baseUrl}/api/suppliers/${created.id}`, {
       method: 'DELETE',
@@ -675,6 +678,11 @@ describe('organization-owned products over authenticated API routes', () => {
     );
 
     const ownerBHeaders = authHeaders('owner-b', organizationB.id);
+    const barcodeLookup = await fetch(`${baseUrl}/api/products/barcode/A-BARCODE`, {
+      headers: authHeaders('owner-a', organizationA.id),
+    });
+    assert.equal(barcodeLookup.status, 200);
+    assert.equal(((await barcodeLookup.json()) as { id: string }).id, productA.id);
     const emptyB = await fetch(`${baseUrl}/api/products`, { headers: ownerBHeaders });
     assert.equal(emptyB.status, 200);
     assert.deepEqual(await emptyB.json(), []);
@@ -1090,10 +1098,8 @@ describe('organization-owned products over authenticated API routes', () => {
         headers: { ...Object.fromEntries(headers), 'Content-Type': 'application/json' },
         body: JSON.stringify({
           supplierId,
-          productId,
-          quantity: 2,
-          unitPriceInCents: 500,
-          totalPriceInCents: 1000,
+          items: [{ productId, orderedQuantity: 2, unitPriceInCents: 500 }],
+          status: 'pending',
         }),
       });
       assert.equal(response.status, 201);

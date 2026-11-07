@@ -371,6 +371,21 @@ Install dependencies:
 
 npm install
 
+Prepare the AI service once on Windows PowerShell:
+
+```powershell
+py -m venv apps/ai-service/.venv
+apps/ai-service/.venv/Scripts/python.exe -m pip install -r apps/ai-service/requirements.txt
+```
+
+Start all three development services from the repository root:
+
+```powershell
+npm.cmd run dev:all
+```
+
+The API uses its configured `DATABASE_URL`; when it is unset, it uses the existing development database path.
+
 Run the API:
 
 npm run dev --prefix apps/api

@@ -18,6 +18,7 @@ const migrationFiles = [
   '0003_tenant_products.sql',
   '0004_tenant_product_sku_index.sql',
   '0005_tenant_suppliers.sql',
+  '0006_add_sale_transactions_and_items.sql',
 ];
 const migrationsDirectory = path.resolve(__dirname, '../../../drizzle');
 
@@ -88,7 +89,7 @@ function countFor(table: 'sales' | 'stock_events', productId: string): number {
 
 before(async () => {
   process.env.NODE_ENV = 'test';
-  process.env.DATABASE_URL = 'database/test-integration.db';
+  process.env.DATABASE_URL = ':memory:';
   ({ sqlite: database } = await import('../../db'));
   salesService = await import('./service');
   salesRepository = await import('./repository');
@@ -177,6 +178,96 @@ describe('sales organization ownership', () => {
     assert.equal(quantityFor(productId), 5);
     assert.equal(countFor('stock_events', productId), 1);
     assert.equal(countFor('sales', productId), 1);
+  });
+
+  it('checks out multiple cart lines in one transaction and deducts their stock atomically', async () => {
+    const organizationId = createOrganization();
+    const productA = createProduct(organizationId, 9, 2);
+    const productB = createProduct(organizationId, 4);
+
+    const result = await salesService.checkout({ items: [
+      { productId: productA, quantity: 2 },
+      { productId: productB, quantity: 1 },
+    ] }, organizationId);
+
+    assert.equal(result.items.length, 2);
+    assert.equal(result.transaction.totalPriceInCents, 750);
+    assert.equal(
+      (database.prepare('SELECT COUNT(*) AS count FROM sale_transactions WHERE id = ?')
+        .get(result.transaction.id) as { count: number }).count,
+      1
+    );
+    assert.equal(
+      (database.prepare('SELECT COUNT(*) AS count FROM sale_items WHERE transaction_id = ?')
+        .get(result.transaction.id) as { count: number }).count,
+      2
+    );
+    assert.equal(quantityFor(productA), 7);
+    assert.equal(quantityFor(productB), 3);
+    assert.equal(countFor('sales', productA), 1);
+    assert.equal(countFor('sales', productB), 1);
+  });
+
+  it('rejects an insufficient-stock cart without creating sales or deducting any stock', async () => {
+    const organizationId = createOrganization();
+    const productA = createProduct(organizationId, 8);
+    const productB = createProduct(organizationId, 1);
+
+    await assert.rejects(
+      salesService.checkout({ items: [
+        { productId: productA, quantity: 2 },
+        { productId: productB, quantity: 2 },
+      ] }, organizationId),
+      /Insufficient stock/
+    );
+
+    assert.equal(quantityFor(productA), 8);
+    assert.equal(quantityFor(productB), 1);
+    assert.equal(
+      (database.prepare('SELECT COUNT(*) AS count FROM sale_transactions WHERE organization_id = ?')
+        .get(organizationId) as { count: number }).count,
+      0
+    );
+    assert.equal(countFor('stock_events', productA), 0);
+    assert.equal(countFor('sales', productA), 0);
+  });
+
+  it('rolls back all lines, stock events, and the sale transaction when a later item fails', async () => {
+    const organizationId = createOrganization();
+    const productA = createProduct(organizationId, 6);
+    const productB = createProduct(organizationId, 6);
+    const triggerName = `checkout_fail_${randomUUID().replaceAll('-', '')}`;
+    database.exec(
+      `CREATE TRIGGER ${triggerName}
+       BEFORE INSERT ON sale_items
+       WHEN NEW.product_id = '${productB}'
+       BEGIN
+         SELECT RAISE(ABORT, 'forced checkout item failure');
+       END`
+    );
+
+    try {
+      await assert.rejects(
+        salesService.checkout({ items: [
+          { productId: productA, quantity: 2 },
+          { productId: productB, quantity: 1 },
+        ] }, organizationId),
+        /forced checkout item failure/
+      );
+      assert.equal(quantityFor(productA), 6);
+      assert.equal(quantityFor(productB), 6);
+      assert.equal(countFor('stock_events', productA), 0);
+      assert.equal(countFor('stock_events', productB), 0);
+      assert.equal(countFor('sales', productA), 0);
+      assert.equal(countFor('sales', productB), 0);
+      assert.equal(
+        (database.prepare('SELECT COUNT(*) AS count FROM sale_transactions WHERE organization_id = ?')
+          .get(organizationId) as { count: number }).count,
+        0
+      );
+    } finally {
+      database.exec(`DROP TRIGGER ${triggerName}`);
+    }
   });
 
   it('scopes direct repository sale creation to the supplied organization', async () => {

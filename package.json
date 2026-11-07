@@ -10,9 +10,9 @@
   "scripts": {
     "dev:web": "npm run dev --workspace=apps/web",
     "dev:api": "npm run dev:api:dev",
-    "dev:ai": "cd apps/ai-service && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",
+    "dev:ai": "cd /d apps\\ai-service && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",
     "dev:all": "concurrently -k -n WEB,API,AI \"npm:dev:web\" \"npm:dev:api:dev\" \"npm:dev:ai\"",
-    "dev:api:dev": "set \"NODE_ENV=development\" && set \"DATABASE_URL=./database/inventix.db\" && npm run dev --workspace=apps/api",
+    "dev:api:dev": "set \"NODE_ENV=development\" && npm run dev --workspace=apps/api",
     "build": "npm run build --workspaces",
     "db:seed": "npm run db:seed --workspace=apps/api"
   },
