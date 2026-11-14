@@ -102,3 +102,12 @@ For verification coverage, **42/62 (67.7%)** tasks have targeted frontend-state 
 - Chrome and Edge were installed, but attempts to start either browser failed with Windows access-denied errors in the browser process. The Vite server itself started. No screenshot or browser interaction was produced.
 - No camera device was available, so physical camera permission, preview, decode, and scanner cleanup remain untested.
 - Original database files were not used by these checks. The API test runner used `DATABASE_URL=:memory:`.
+
+## Final completion follow-up (2026-11-15)
+
+- Re-inspection confirmed the reconstructed implementation count remains 61 complete, 1 partial, and 0 pending. The single partial item is cross-module visual/responsive runtime verification; the task definitions remain reconstructed because the original 62-item prompt checklist is not in the workspace.
+- Fixed the scanner recovery gap: after a camera start or barcode lookup failure, users can retry scanning from the open dialog. This is a source-level fix; camera permission and barcode decoding were not physically exercised.
+- Re-ran the frontend suite: 46 passed, 0 failed. Re-ran the web production build, which includes TypeScript checking; build passed with existing Vite config and large-chunk warnings.
+- Ran sales mounted API integration tests (15 passed), returns/replenishment route workflows (2 passed), and returns/replenishment service integration tests (4 passed). All used `DATABASE_URL=:memory:` and did not access the original database or backup.
+- Chrome and Edge executables are installed, but this environment has no browser automation package/tool. Prior attempts to start both browsers failed with Windows access denied. The same launch setup was not retried; no browser workflows or visual responsive checks are claimed.
+- The 61/62 implementation figure is 98.4%. Automated task evidence remains 42/62 (67.7%) as mapped in the reconstructed tracker; browser workflow coverage remains 0/5. Physical camera verification remains unavailable.

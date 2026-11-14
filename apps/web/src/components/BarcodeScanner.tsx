@@ -21,6 +21,7 @@ export function BarcodeScanner({ organizationId, isOpen, onClose, onProductFound
   const foundRef = useRef(onProductFound);
   const [message, setMessage] = useState('Starting camera…');
   const [isScanning, setIsScanning] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   closeRef.current = onClose;
   foundRef.current = onProductFound;
@@ -116,7 +117,7 @@ export function BarcodeScanner({ organizationId, isOpen, onClose, onProductFound
 
     void run();
     return stop;
-  }, [isOpen, organizationId]);
+  }, [isOpen, organizationId, retryCount]);
 
   if (!isOpen) return null;
 
@@ -126,6 +127,11 @@ export function BarcodeScanner({ organizationId, isOpen, onClose, onProductFound
         <video ref={videoRef} muted playsInline aria-label="Barcode camera preview" />
         <p role="status" aria-live="polite">{message}</p>
         {isScanning && <p className="scanner-active-note">Camera is active while this scanner is open.</p>}
+        {!isScanning && organizationId && (
+          <button type="button" onClick={() => setRetryCount((count) => count + 1)}>
+            Try scanning again
+          </button>
+        )}
         <button type="button" onClick={onClose}>Close scanner</button>
       </div>
     </Modal>
