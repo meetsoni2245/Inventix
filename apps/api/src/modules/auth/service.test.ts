@@ -5,7 +5,8 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { registerUser, loginUser } from './service';
 import * as repository from './repository';
 import { ConflictError, UnauthorizedError } from '../../utils/errors';
-import { users } from '../../db/schema';
+import * as schema from '../../db/schema';
+import type * as dbModule from '../../db';
 
 // Isolated in-memory test database, created fresh for every test and injected
 // through the service/repository `database` parameter.
@@ -17,7 +18,7 @@ import { users } from '../../db/schema';
 // connection blindly (or reference an undefined `sqlite` from the cleanup
 // helper), auth tests now use their own in-memory database and never touch a
 // fixture file.
-let testDb: ReturnType<typeof drizzle>;
+let testDb: typeof dbModule.db;
 let sqliteHandle: Database.Database;
 
 function createUsersTable(sqlite: Database.Database): void {
@@ -39,7 +40,7 @@ beforeEach(() => {
   sqliteHandle = new Database(':memory:');
   sqliteHandle.pragma('foreign_keys = ON');
   createUsersTable(sqliteHandle);
-  testDb = drizzle(sqliteHandle, { users });
+  testDb = drizzle(sqliteHandle, { schema });
 });
 
 afterEach(() => {
@@ -121,7 +122,7 @@ describe('Auth service registration and login flow', () => {
     const rejected = results.filter((result) => result.status === 'rejected');
     assert.equal(rejected.length, 1);
     assert.ok(rejected[0].status === 'rejected' && rejected[0].reason instanceof ConflictError);
-    assert.equal((await testDb.select().from(users)).length, 1);
+    assert.equal((await testDb.select().from(schema.users)).length, 1);
   });
 
   it('does not modify existing accounts when a new user registers', async () => {

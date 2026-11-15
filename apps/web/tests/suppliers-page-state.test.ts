@@ -111,7 +111,7 @@ describe("suppliers page organization and mutation state", () => {
 
     latestA.resolve([supplier("current")]);
     await currentResponse;
-    assert.equal(currentState?.suppliers[0].id, "current");
+    assert.deepEqual(currentState?.suppliers.map(({ id }) => id), ["current"]);
   });
 
   it("validates a nonblank name and optional email, trimming submitted fields", () => {

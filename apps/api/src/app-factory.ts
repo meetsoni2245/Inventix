@@ -7,6 +7,7 @@ import { notFoundHandler } from './middleware/not-found';
 export interface AppDependencies {
   apiRouter: Router;
   corsOrigin: string;
+  healthCheck?: () => Promise<boolean>;
 }
 
 export function createApp(dependencies: AppDependencies) {
@@ -46,7 +47,11 @@ export function createApp(dependencies: AppDependencies) {
   // explicit ingress cap so oversized JSON is rejected before JSON parsing.
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/health', (_req, res) => {
+  app.get('/health', async (_req, res) => {
+    if (dependencies.healthCheck && !(await dependencies.healthCheck())) {
+      res.status(503).json({ status: 'unavailable', service: 'inventix-api' });
+      return;
+    }
     res.json({ status: 'ok', service: 'inventix-api' });
   });
 

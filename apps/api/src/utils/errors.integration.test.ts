@@ -14,6 +14,37 @@ let returnService: typeof import('../modules/returns/service');
 let inventoryService: typeof import('../modules/inventory/service');
 let stockEventService: typeof import('../modules/stock-events/service');
 
+function returnId(records: Awaited<ReturnType<typeof createReturn>>): string {
+  assert.equal(records.length, 1);
+  return records[0].id;
+}
+
+const returnContext = {
+  organizationId: 'errors-test-organization',
+  userId: 'errors-test-user',
+  role: 'Owner' as const,
+};
+
+function createReturn(input: Parameters<typeof returnService.createReturn>[0]) {
+  return returnService.createReturn(input, returnContext);
+}
+
+function getReturnById(id: string) {
+  return returnService.getReturnById(id, returnContext);
+}
+
+function updateReturn(
+  id: string,
+  input: Parameters<typeof returnService.updateReturn>[1]
+) {
+  return returnService.updateReturn(id, input, returnContext);
+}
+
+function deleteReturn(id: string) {
+  return returnService.deleteReturn(id, returnContext);
+}
+
+
 // Remove any leftover test database BEFORE opening a connection to it, so a
 // connection is never open while the file is deleted or recreated.
 deleteTestDbAndSidecars();
@@ -509,7 +540,7 @@ describe('Stock event inventory consistency', () => {
           productId: product.id,
           eventType: 'STOCK_OUT',
           quantity: 5,
-        }),
+        }, returnContext),
       ConflictError
     );
 
@@ -567,7 +598,7 @@ describe('Return creation transaction safety', () => {
   it('creating a return with a missing product fails safely without partial changes', async () => {
     await assert.rejects(
       () =>
-        returnService.createReturn({
+        createReturn({
           productId: '00000000-0000-0000-0000-000000000000',
           quantity: 1,
         }),
@@ -595,7 +626,7 @@ describe('Return creation transaction safety', () => {
       .run();
 
     await assert.rejects(
-      () => returnService.createReturn({ productId: 'no-inv-product-id', quantity: 1 }),
+      () => createReturn({ productId: 'no-inv-product-id', quantity: 1 }),
       (error: unknown) => {
         assert.ok(error instanceof NotFoundError);
         return true;
@@ -615,14 +646,14 @@ describe('Return creation transaction safety', () => {
     });
     // createProduct already created the inventory row
 
-    const created = await returnService.createReturn({
+    const created = await createReturn({
       productId: product.id,
       quantity: 2,
       reason: 'Customer return',
     });
 
-    assert.equal(created.productId, product.id);
-    assert.equal(created.quantity, 2);
+    assert.equal(created[0]?.productId, product.id);
+    assert.equal(created[0]?.quantity, 2);
 
     const returns = db.select().from(schema.returns).all();
     assert.equal(returns.length, 1);
@@ -634,7 +665,7 @@ describe('Return creation transaction safety', () => {
       sku: 'RECEIVABLE-SKU',
       unitPriceInCents: 1000,
     });
-    const created = await returnService.createReturn({
+    const created = await createReturn({
       productId: product.id,
       quantity: 3,
     });
@@ -645,7 +676,7 @@ describe('Return creation transaction safety', () => {
       .get();
     assert.ok(inventoryBefore);
 
-    const received = await returnService.updateReturn(created.id, { status: 'received' });
+    const received = await updateReturn(returnId(created), { status: 'received' });
     const inventoryAfter = db
       .select()
       .from(schema.inventory)
@@ -670,21 +701,21 @@ describe('Return creation transaction safety', () => {
       sku: 'RETURN-DECISION-SKU',
       unitPriceInCents: 1000,
     });
-    const pendingApproval = await returnService.createReturn({
+    const pendingApproval = await createReturn({
       productId: product.id,
       quantity: 1,
     });
-    const pendingRejection = await returnService.createReturn({
+    const pendingRejection = await createReturn({
       productId: product.id,
       quantity: 1,
     });
 
     await assert.rejects(
-      () => returnService.updateReturn(pendingApproval.id, { status: 'approved' }),
+      () => updateReturn(returnId(pendingApproval), { status: 'approved' }),
       ConflictError
     );
     await assert.rejects(
-      () => returnService.updateReturn(pendingRejection.id, { status: 'rejected' }),
+      () => updateReturn(returnId(pendingRejection), { status: 'rejected' }),
       ConflictError
     );
 
@@ -702,26 +733,26 @@ describe('Return creation transaction safety', () => {
     assert.ok(legacyRejectedReturn);
 
     await assert.rejects(
-      () => returnService.updateReturn(legacyApprovedReturn.id, { status: 'pending' }),
+      () => updateReturn(legacyApprovedReturn.id, { status: 'pending' }),
       ConflictError
     );
     await assert.rejects(
-      () => returnService.updateReturn(legacyApprovedReturn.id, { status: 'received' }),
+      () => updateReturn(legacyApprovedReturn.id, { status: 'received' }),
       ConflictError
     );
     await assert.rejects(
-      () => returnService.updateReturn(legacyRejectedReturn.id, { status: 'pending' }),
+      () => updateReturn(legacyRejectedReturn.id, { status: 'pending' }),
       ConflictError
     );
     await assert.rejects(
-      () => returnService.updateReturn(legacyRejectedReturn.id, { status: 'received' }),
+      () => updateReturn(legacyRejectedReturn.id, { status: 'received' }),
       ConflictError
     );
 
-    assert.equal((await returnService.getReturnById(pendingApproval.id)).status, 'pending');
-    assert.equal((await returnService.getReturnById(pendingRejection.id)).status, 'pending');
-    assert.equal((await returnService.getReturnById(legacyApprovedReturn.id)).status, 'approved');
-    assert.equal((await returnService.getReturnById(legacyRejectedReturn.id)).status, 'rejected');
+    assert.equal((await getReturnById(returnId(pendingApproval))).status, 'pending');
+    assert.equal((await getReturnById(returnId(pendingRejection))).status, 'pending');
+    assert.equal((await getReturnById(legacyApprovedReturn.id)).status, 'approved');
+    assert.equal((await getReturnById(legacyRejectedReturn.id)).status, 'rejected');
     assert.equal(db.select().from(schema.stockEvents).all().length, 0);
   });
 
@@ -731,11 +762,11 @@ describe('Return creation transaction safety', () => {
       sku: 'RECEIVED-SKU',
       unitPriceInCents: 1000,
     });
-    const created = await returnService.createReturn({
+    const created = await createReturn({
       productId: product.id,
       quantity: 2,
     });
-    await returnService.updateReturn(created.id, { status: 'received' });
+    await updateReturn(returnId(created), { status: 'received' });
 
     const inventoryBefore = db
       .select()
@@ -751,18 +782,18 @@ describe('Return creation transaction safety', () => {
       .filter((event) => event.productId === product.id).length;
 
     await assert.rejects(
-      () => returnService.updateReturn(created.id, { status: 'pending' }),
+      () => updateReturn(returnId(created), { status: 'pending' }),
       ConflictError
     );
     await assert.rejects(
-      () => returnService.updateReturn(created.id, { status: 'received' }),
+      () => updateReturn(returnId(created), { status: 'received' }),
       ConflictError
     );
     await assert.rejects(
-      () => returnService.updateReturn(created.id, { quantity: 5 }),
+      () => updateReturn(returnId(created), { quantity: 5 }),
       ConflictError
     );
-    await assert.rejects(() => returnService.deleteReturn(created.id), ConflictError);
+    await assert.rejects(() => deleteReturn(returnId(created)), ConflictError);
 
     const inventoryAfter = db
       .select()
@@ -775,7 +806,7 @@ describe('Return creation transaction safety', () => {
       .where(eq(schema.stockEvents.eventType, 'RETURN'))
       .all()
       .filter((event) => event.productId === product.id);
-    const returnAfter = await returnService.getReturnById(created.id);
+    const returnAfter = await getReturnById(returnId(created));
 
     assert.equal(inventoryAfter?.quantity, inventoryBefore.quantity);
     assert.equal(returnEventsAfter.length, eventCountBefore);
@@ -792,7 +823,7 @@ describe('Return creation transaction safety', () => {
 
     await assert.rejects(
       () =>
-        returnService.createReturn({
+        createReturn({
           productId: product.id,
           quantity: 1,
           status: 'received',
@@ -809,7 +840,7 @@ describe('Return creation transaction safety', () => {
       sku: 'ROLLBACK-RETURN-SKU',
       unitPriceInCents: 1000,
     });
-    const created = await returnService.createReturn({
+    const created = await createReturn({
       productId: product.id,
       quantity: 4,
     });
@@ -831,7 +862,7 @@ describe('Return creation transaction safety', () => {
 
     try {
       await assert.rejects(
-        () => returnService.updateReturn(created.id, { status: 'received' }),
+        () => updateReturn(returnId(created), { status: 'received' }),
         /simulated return status update failure/
       );
     } finally {
@@ -849,7 +880,7 @@ describe('Return creation transaction safety', () => {
       .where(eq(schema.stockEvents.eventType, 'RETURN'))
       .all()
       .filter((event) => event.productId === product.id);
-    const returnAfter = await returnService.getReturnById(created.id);
+    const returnAfter = await getReturnById(returnId(created));
 
     assert.equal(inventoryAfter?.quantity, inventoryBefore.quantity);
     assert.equal(returnEvents.length, 0);

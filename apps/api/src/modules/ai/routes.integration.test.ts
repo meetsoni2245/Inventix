@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type Database from 'better-sqlite3';
+import type { ErrorRequestHandler, RequestHandler } from 'express';
 import { randomUUID } from 'node:crypto';
 import { before, beforeEach, after, describe, it } from 'node:test';
 import express from 'express';
@@ -18,10 +20,10 @@ const migrationFiles = [
 ];
 const migrationsDirectory = path.resolve(__dirname, '../../../drizzle');
 
-let database: { exec: (sql: string) => void; prepare: (sql: string) => { run: (...args: unknown[]) => unknown; get: (...args: unknown[]) => unknown }; close: () => void };
+let database: Database.Database;
 let aiRouter: unknown;
-let authenticate: (req: unknown, res: unknown, next: () => void) => unknown;
-let errorHandler: unknown;
+let authenticate: RequestHandler;
+let errorHandler: ErrorRequestHandler;
 let envModule: { JWT_SECRET: string; AI_SERVICE_URL: string };
 let originalFetch: typeof globalThis.fetch;
 let aiCallCount = 0;
@@ -185,13 +187,13 @@ before(async () => {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (url.includes('/stockout')) {
+      if (value.includes('/stockout')) {
         return new Response(JSON.stringify({ probability: 0.1, daysUntilStockout: 30 }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      if (url.includes('/replenishment')) {
+      if (value.includes('/replenishment')) {
         return new Response(JSON.stringify({ recommendedQuantity: 50, reasoning: 'test' }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -203,7 +205,7 @@ before(async () => {
   // Apply authentication middleware
   app.use(authenticate);
   // Mount AI routes
-  app.use('/api/ai', aiRouter as any);
+  app.use('/api/ai', aiRouter as RequestHandler);
   // Error handler
   app.use(errorHandler);
 

@@ -1,23 +1,28 @@
 import { createContext, useContext, useState, useMemo, useCallback } from 'react';
 import type { ReactNode } from 'react';
-import type { LoginInput, RegisterInput, User } from '../../types/auth';
+import type {
+  LoginInput,
+  PublicUser,
+  RegisterInput,
+  RegisterResponse,
+} from '@inventix/shared-types';
 import * as authService from '../../services/api/auth';
 import { clearAuth, getToken, getUser, setAuth } from '../../lib/auth';
 
 export interface AuthContextType {
-  user: User | null;
+  user: PublicUser | null;
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
   login: (input: LoginInput) => Promise<void>;
-  register: (input: RegisterInput) => Promise<User>;
+  register: (input: RegisterInput) => Promise<RegisterResponse>;
   logout: () => void;
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(() => getUser());
+  const [user, setUser] = useState<PublicUser | null>(() => getUser());
   const [token, setToken] = useState<string | null>(() => getToken());
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
@@ -33,7 +38,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const register = useCallback(async (input: RegisterInput): Promise<User> => {
+  const register = useCallback(async (input: RegisterInput): Promise<RegisterResponse> => {
     setIsLoading(true);
     try {
       const createdUser = await authService.register(input);

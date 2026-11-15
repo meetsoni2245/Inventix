@@ -125,7 +125,7 @@ describe("inventory page state and operations", () => {
 
     latestA.resolve([item("current")]);
     await latestResponse;
-    assert.equal(state?.inventory[0].id, "current");
+    assert.deepEqual(state?.inventory.map(({ id }) => id), ["current"]);
   });
 
   it("validates whole non-negative values and preserves reserved stock invariant", () => {

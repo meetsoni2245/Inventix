@@ -10,6 +10,7 @@
     "format": "prettier --write \"src/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\"",
     "db:migrate": "tsx scripts/migrate.ts",
+    "db:migrate:pg": "tsx scripts/migrate-postgres.ts",
     "db:seed": "tsx scripts/seed.ts",
     "db:provision-admin": "tsx scripts/provision-admin.ts",
     "test:provision-admin": "tsx --test scripts/provision-admin.test.ts",
@@ -17,6 +18,7 @@
     "test:integration": "set \"NODE_ENV=test\" && set \"DATABASE_URL=database/test-integration.db\" && tsx --test src/utils/errors.integration.test.ts"
   },
   "dependencies": {
+    "pg": "^8.12.0",
     "bcryptjs": "^3.0.3",
     "better-sqlite3": "^12.11.1",
     "cors": "^2.8.6",

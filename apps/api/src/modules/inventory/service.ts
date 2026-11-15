@@ -49,6 +49,10 @@ export async function createInventory(data: NewInventory): Promise<Inventory> {
 export async function updateInventory(id: string, data: Partial<NewInventory>): Promise<Inventory> {
   let updatedItem: Inventory | undefined;
 
+  // This module remains on the SQLite archive path until its location-aware
+  // PostgreSQL inventory contract is migrated. Keeping the raw SQLite
+  // transaction explicit prevents a PostgreSQL runtime from receiving the
+  // SQLite schema and synchronous `.get()` calls through a casted database.
   const transaction = sqlite.transaction(() => {
     const existing = db.select().from(inventory).where(eq(inventory.id, id)).get();
 
@@ -71,7 +75,6 @@ export async function updateInventory(id: string, data: Partial<NewInventory>): 
   });
 
   transaction.immediate();
-
   return updatedItem!;
 }
 
