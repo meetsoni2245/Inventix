@@ -15,6 +15,13 @@ const formatCurrency = (cents: number) => new Intl.NumberFormat('en-IN', { style
 export default function PurchaseOrdersPage() {
   const { selectedOrganization, status } = useOrganization();
   const organizationId = selectedOrganization?.organizationId ?? null;
+  if (!canLoadTenantDashboard(status, organizationId) || !organizationId || !selectedOrganization) {
+    return <section className="products-page"><h1>Purchase Orders</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view purchase orders.'}</p></section>;
+  }
+  return <PurchaseOrdersForOrganization key={organizationId} organizationId={organizationId} canWrite={selectedOrganization.role === 'Owner' || selectedOrganization.role === 'Manager'} />;
+}
+
+function PurchaseOrdersForOrganization({ organizationId, canWrite }: { organizationId: string; canWrite: boolean }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
@@ -30,7 +37,6 @@ export default function PurchaseOrdersPage() {
   const [error, setError] = useState<string | null>(null);
   const [draftError, setDraftError] = useState<string | null>(null);
   const requestGeneration = useRef(0);
-  const canWrite = selectedOrganization?.role === 'Owner' || selectedOrganization?.role === 'Manager';
 
   const refresh = useCallback(async () => {
     const generation = ++requestGeneration.current;
@@ -64,9 +70,6 @@ export default function PurchaseOrdersPage() {
     return () => { requestGeneration.current += 1; };
   }, [refresh]);
 
-  if (!canLoadTenantDashboard(status, organizationId) || !organizationId || !selectedOrganization) {
-    return <section className="products-page"><h1>Purchase Orders</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view purchase orders.'}</p></section>;
-  }
   const activeOrganizationId = organizationId;
   const productName = (id: string) => products.find((product) => product.id === id)?.name ?? id;
 
@@ -173,7 +176,7 @@ export default function PurchaseOrdersPage() {
       </CardContent></Card>}
       <Card><CardHeader title="Orders and receiving" action={<Button type="button" variant="outline" size="sm" onClick={() => void refresh()} disabled={loading} isLoading={loading}>Refresh</Button>} /><CardContent>
         {loading && <p role="status">Loading purchase orders…</p>}
-        {!loading && orders.length === 0 && <p>No purchase orders yet.</p>}
+        {!loading && !error && orders.length === 0 && <p>No purchase orders yet.</p>}
         {orders.map((order) => <article key={order.id}>
           <div className="po-order-heading"><strong>{order.poNumber}</strong><span>{supplierName(order.supplierId)} · {order.status} · {formatCurrency(order.subtotalInCents)}</span></div>
           {order.items.map((item) => {

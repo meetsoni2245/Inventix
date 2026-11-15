@@ -10,6 +10,15 @@ import { Card, CardContent, CardHeader } from '../../components/ui/Card';
 export default function ReplenishmentPage() {
   const { selectedOrganization, status } = useOrganization();
   const organizationId = selectedOrganization?.organizationId ?? null;
+
+  if (!canLoadTenantDashboard(status, organizationId) || !organizationId) {
+    return <section className="products-page"><h1>Replenishment</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view replenishment.'}</p></section>;
+  }
+
+  return <ReplenishmentForOrganization key={organizationId} organizationId={organizationId} />;
+}
+
+function ReplenishmentForOrganization({ organizationId }: { organizationId: string }) {
   const [suggestions, setSuggestions] = useState<ReplenishmentSuggestion[]>([]);
   const [requests, setRequests] = useState<Replenishment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,9 +66,6 @@ export default function ReplenishmentPage() {
     return () => { generation.current += 1; };
   }, [refresh]);
 
-  if (!canLoadTenantDashboard(status, organizationId) || !organizationId) {
-    return <section className="products-page"><h1>Replenishment</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view replenishment.'}</p></section>;
-  }
   const activeOrganizationId = organizationId;
 
   async function createRequest(suggestion: ReplenishmentSuggestion) {
@@ -126,7 +132,7 @@ export default function ReplenishmentPage() {
       {success && <p className="replenishment-success" role="status">{success}</p>}
       <Card className="mb-4"><CardHeader title="Low-stock suggestions" /><CardContent>
         {loading && <p role="status">Loading inventory…</p>}
-        {!loading && suggestions.length === 0 && <p>No products are currently at or below their reorder level.</p>}
+        {!loading && !error && suggestions.length === 0 && <p>No products are currently at or below their reorder level.</p>}
         {!loading && suggestions.map((item) => {
           const hasPending = requests.some((request) => request.productId === item.productId && request.status === 'pending');
           return <div className="replenishment-request" key={item.productId}>
@@ -137,7 +143,7 @@ export default function ReplenishmentPage() {
       </CardContent></Card>
       <Card><CardHeader title="Replenishment requests" /><CardContent>
         {loading && <p role="status">Loading requests…</p>}
-        {!loading && requests.length === 0 && <p>No replenishment requests.</p>}
+        {!loading && !error && requests.length === 0 && <p>No replenishment requests.</p>}
         {requests.map((request) => <div className="replenishment-entry" key={request.id}>
           <div><p><strong>{suggestions.find((suggestion) => suggestion.productId === request.productId)?.productName ?? 'Product'}</strong> · {request.recommendedQuantity} units · Pending</p>
             {request.reason && <p className="request-reason">{request.reason}</p>}</div>

@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader } from "../../components/ui/Card";
 import {
   canManageProducts,
   createProductAndReload,
+  filterProducts,
   getRequestErrorMessage,
   getVisibleProductsState,
   isAuthorizationError,
@@ -86,6 +87,7 @@ function ProductsForOrganization({
   >({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [deleteConfirmationId, setDeleteConfirmationId] = useState<string | null>(null);
@@ -272,6 +274,7 @@ function ProductsForOrganization({
   }
 
   const products = visibleState?.products ?? [];
+  const filteredProducts = filterProducts(products, searchTerm);
   const inventoryByProductId = new Map(
     (visibleState?.inventory ?? []).map((item) => [item.productId, item]),
   );
@@ -366,6 +369,16 @@ function ProductsForOrganization({
           }
         />
         <CardContent>
+          <div className="catalogue-search">
+            <label className="visually-hidden" htmlFor="product-catalogue-search">Search products</label>
+            <input
+              id="product-catalogue-search"
+              type="search"
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder="Search by name, SKU, barcode, or category"
+            />
+          </div>
           {loading && <p role="status">Loading products…</p>}
           {!loading && visibleState?.productsError && (
             <p className="products-error" role="alert">
@@ -386,7 +399,10 @@ function ProductsForOrganization({
               No products yet. {canManage ? "Use the form above to add one." : ""}
             </p>
           )}
-          {!loading && !visibleState?.productsError && products.length > 0 && (
+          {!loading && !visibleState?.productsError && products.length > 0 && filteredProducts.length === 0 && (
+            <p className="products-empty" role="status">No products match your search.</p>
+          )}
+          {!loading && !visibleState?.productsError && filteredProducts.length > 0 && (
             <div className="table-responsive">
               <table className="data-table">
                 <thead>
@@ -400,7 +416,7 @@ function ProductsForOrganization({
                   </tr>
                 </thead>
                 <tbody>
-                  {products.map((product) => (
+                  {filteredProducts.map((product) => (
                     <ProductRow
                       key={product.id}
                       product={product}

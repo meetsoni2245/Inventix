@@ -92,6 +92,9 @@ export function BarcodeScanner({ organizationId, isOpen, onClose, onProductFound
               completed = false;
             });
           } else if (error && error.name !== 'NotFoundException' && error.name !== 'ChecksumException' && error.name !== 'FormatException') {
+            completed = true;
+            controls?.stop();
+            setIsScanning(false);
             setMessage('The barcode could not be read. Reposition it or use product search.');
           }
         });

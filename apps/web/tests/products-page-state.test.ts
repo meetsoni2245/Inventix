@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import {
   canManageProducts,
   createProductAndReload,
+  filterProducts,
   getVisibleProductsState,
   isAuthorizationError,
   isCurrentProductsRequest,
@@ -67,6 +68,17 @@ function state(
 }
 
 describe("products page organization and form state", () => {
+  it("filters the organization catalogue by name, SKU, barcode, or category", () => {
+    const coffee = { ...product("coffee"), name: "Arabica Coffee", category: "Drinks", barcode: "100123" };
+    const tea = { ...product("tea"), name: "Green Tea", category: "Drinks", barcode: "200456" };
+
+    assert.deepEqual(filterProducts([coffee, tea], "  arabica "), [coffee]);
+    assert.deepEqual(filterProducts([coffee, tea], "SKU-tea"), [tea]);
+    assert.deepEqual(filterProducts([coffee, tea], "100123"), [coffee]);
+    assert.deepEqual(filterProducts([coffee, tea], "drinks"), [coffee, tea]);
+    assert.deepEqual(filterProducts([coffee, tea], "missing"), []);
+  });
+
   it("only requests products and inventory for the supplied organization", async () => {
     const requests: string[] = [];
     const loaded = await loadProductsPageData(

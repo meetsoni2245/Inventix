@@ -70,6 +70,26 @@ export function PosPage() {
   const { selectedOrganization, status } = useOrganization();
   const organizationId = selectedOrganization?.organizationId ?? null;
 
+  if (!canLoadTenantDashboard(status, organizationId) || !selectedOrganization || !organizationId) {
+    return (
+      <section className="pos-page" aria-labelledby="pos-heading">
+        <h1 id="pos-heading">POS</h1>
+        <p role="status">{getOrganizationContextMessage(status) ?? "Select a verified organization to use POS."}</p>
+      </section>
+    );
+  }
+
+  return (
+    <PosForOrganization
+      key={organizationId}
+      organizationId={organizationId}
+      organizationName={selectedOrganization.organizationName}
+    />
+  );
+}
+
+function PosForOrganization({ organizationId, organizationName }: { organizationId: string; organizationName: string }) {
+
   const [pageState, setPageState] = useState<(ProductsPageData & { organizationId: string; isLoading: boolean; error?: string }) | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const requestIdRef = useRef(0);
@@ -208,15 +228,6 @@ export function PosPage() {
     }
   };
 
-  if (!canLoadTenantDashboard(status, organizationId) || !selectedOrganization) {
-    return (
-      <section className="pos-page" aria-labelledby="pos-heading">
-        <h1 id="pos-heading">POS</h1>
-        <p role="status">{getOrganizationContextMessage(status) ?? "Select a verified organization to use POS."}</p>
-      </section>
-    );
-  }
-
   const categories = Array.from(new Set(rawProducts.map((p) => p.category).filter((c): c is string => Boolean(c))));
 
   return (
@@ -227,7 +238,7 @@ export function PosPage() {
           <span>{now.toLocaleString('en-IN')}</span>
         </div>
         <div className="pos-header-meta">
-          <span>{selectedOrganization.organizationName}</span>
+          <span>{organizationName}</span>
         </div>
       </header>
 
