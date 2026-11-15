@@ -59,7 +59,22 @@ function enrichSales(sales: Sale[], products: Product[]): EnrichedSale[] {
 export function SalesPage() {
   const { selectedOrganization, status } = useOrganization();
   const organizationId = selectedOrganization?.organizationId ?? null;
-  const canLoadSales = canLoadTenantDashboard(status, organizationId);
+
+  if (!canLoadTenantDashboard(status, organizationId) || !selectedOrganization || !organizationId) {
+    return (
+      <section className="sales-page" aria-labelledby="sales-heading">
+        <h1 id="sales-heading">Sales</h1>
+        <p className="sales-context-message" role="status">
+          {getOrganizationContextMessage(status) ?? "Select a verified organization to view sales."}
+        </p>
+      </section>
+    );
+  }
+
+  return <SalesForOrganization key={organizationId} organizationId={organizationId} />;
+}
+
+function SalesForOrganization({ organizationId }: { organizationId: string }) {
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newProductId, setNewProductId] = useState("");
@@ -139,15 +154,8 @@ export function SalesPage() {
   );
 
   useEffect(() => {
-    if (!canLoadSales || !organizationId) {
-      // Invalidate any request associated with the previous organization.
-      requestIdRef.current += 1;
-      setPageState(null);
-      return;
-    }
-
     void loadSalesPage(organizationId);
-  }, [canLoadSales, organizationId, loadSalesPage]);
+  }, [organizationId, loadSalesPage]);
 
   const visibleState: SalesPageState | null =
     organizationId && pageState?.organizationId === organizationId
@@ -193,18 +201,6 @@ export function SalesPage() {
       }
     }
   };
-
-  if (!canLoadSales || !selectedOrganization || !organizationId) {
-    return (
-      <section className="sales-page" aria-labelledby="sales-heading">
-        <h1 id="sales-heading">Sales</h1>
-        <p className="sales-context-message" role="status">
-          {getOrganizationContextMessage(status) ??
-            "Select a verified organization to view sales."}
-        </p>
-      </section>
-    );
-  }
 
   const isLoading = !visibleState || visibleState.isLoading;
   const error = visibleState?.error ?? null;

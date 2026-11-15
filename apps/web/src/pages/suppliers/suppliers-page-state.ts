@@ -6,6 +6,16 @@ import type {
   Supplier,
 } from "../../types";
 
+export function filterSuppliers(suppliers: Supplier[], query: string): Supplier[] {
+  const term = query.trim().toLocaleLowerCase();
+  if (!term) return suppliers;
+
+  return suppliers.filter((supplier) =>
+    [supplier.name, supplier.email, supplier.phone, supplier.address]
+      .some((value) => value?.toLocaleLowerCase().includes(term))
+  );
+}
+
 export interface OrganizationSuppliersState {
   organizationId: string;
   suppliers: Supplier[];

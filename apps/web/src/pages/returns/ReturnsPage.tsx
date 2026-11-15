@@ -14,6 +14,15 @@ interface ReturnLine { productId: string; quantity: number }
 export default function ReturnsPage() {
   const { selectedOrganization, status } = useOrganization();
   const organizationId = selectedOrganization?.organizationId ?? null;
+
+  if (!canLoadTenantDashboard(status, organizationId) || !organizationId) {
+    return <section className="products-page"><h1>Returns</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view returns.'}</p></section>;
+  }
+
+  return <ReturnsForOrganization key={organizationId} organizationId={organizationId} />;
+}
+
+function ReturnsForOrganization({ organizationId }: { organizationId: string }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
   const [returns, setReturns] = useState<ReturnItem[]>([]);
@@ -70,9 +79,6 @@ export default function ReturnsPage() {
     return products.filter((product) => (sold.get(product.id) ?? 0) > (alreadyReturning.get(product.id) ?? 0));
   }, [products, returns, sales]);
 
-  if (!canLoadTenantDashboard(status, organizationId) || !organizationId) {
-    return <section className="products-page"><h1>Returns</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view returns.'}</p></section>;
-  }
   const activeOrganizationId = organizationId;
 
   const remainingReturnable = (productId: string) => {
@@ -154,7 +160,7 @@ export default function ReturnsPage() {
       </CardContent></Card>
       <Card><CardHeader title="Return requests" /><CardContent>
         {loading && <p role="status">Loading returns…</p>}
-        {!loading && returns.length === 0 && <p>No return requests yet.</p>}
+        {!loading && !error && returns.length === 0 && <p>No return requests yet.</p>}
         {returns.map((record) => <div className="return-record-row" key={record.id}>
           <span>{productName(record.productId)} · {record.quantity} · {record.status}{record.reason ? ` · ${record.reason}` : ''}</span>
           <span className="return-record-actions">

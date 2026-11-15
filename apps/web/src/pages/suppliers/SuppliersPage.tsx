@@ -25,6 +25,7 @@ import type {
 } from "../../types";
 import {
   canManageSuppliers,
+  filterSuppliers,
   getRequestErrorMessage,
   getSupplierMutationErrorMessage,
   getVisibleSuppliersState,
@@ -86,6 +87,7 @@ function SuppliersForOrganization({
   >({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [searchTerm, setSearchTerm] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const requestIdRef = useRef(0);
@@ -147,6 +149,7 @@ function SuppliersForOrganization({
   }, [organizationId]);
 
   const visibleState = getVisibleSuppliersState(pageState, "ready", organizationId);
+  const filteredSuppliers = filterSuppliers(visibleState?.suppliers ?? [], searchTerm);
   const loading = visibleState?.isLoading ?? true;
 
   function retryLoad() {
@@ -389,6 +392,16 @@ function SuppliersForOrganization({
           }
         />
         <CardContent>
+          <div className="catalogue-search">
+            <label className="visually-hidden" htmlFor="supplier-directory-search">Search suppliers</label>
+            <input
+              id="supplier-directory-search"
+              type="search"
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder="Search by name, email, phone, or address"
+            />
+          </div>
           {loading && <p role="status">Loading suppliers…</p>}
           {!loading && visibleState?.error && (
             <p className="products-error" role="alert">
@@ -402,7 +415,10 @@ function SuppliersForOrganization({
               No suppliers yet. {canManage ? "Use the form above to add one." : ""}
             </p>
           )}
-          {!loading && !visibleState?.error && visibleState && visibleState.suppliers.length > 0 && (
+          {!loading && !visibleState?.error && visibleState && visibleState.suppliers.length > 0 && filteredSuppliers.length === 0 && (
+            <p className="products-empty" role="status">No suppliers match your search.</p>
+          )}
+          {!loading && !visibleState?.error && visibleState && filteredSuppliers.length > 0 && (
             <>
               <div className="table-responsive">
                 <table className="data-table">
@@ -416,7 +432,7 @@ function SuppliersForOrganization({
                     </tr>
                   </thead>
                   <tbody>
-                    {visibleState.suppliers.map((supplier) => (
+                    {filteredSuppliers.map((supplier) => (
                       <tr key={supplier.id}>
                         <td>{supplier.name}</td>
                         <td>{supplier.email ?? "—"}</td>

@@ -30,6 +30,16 @@ export interface ProductFormValues {
   barcode: string;
 }
 
+export function filterProducts(products: Product[], query: string): Product[] {
+  const term = query.trim().toLocaleLowerCase();
+  if (!term) return products;
+
+  return products.filter((product) =>
+    [product.name, product.sku, product.barcode, product.category]
+      .some((value) => value?.toLocaleLowerCase().includes(term))
+  );
+}
+
 export type ProductFormValidation =
   | { input: CreateProductInput; errors: null }
   | { input: null; errors: Partial<Record<"name" | "sku" | "unitPrice", string>> };

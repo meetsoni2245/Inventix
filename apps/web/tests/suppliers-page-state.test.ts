@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { ApiError } from "../src/lib/api";
 import {
   canManageSuppliers,
+  filterSuppliers,
   getVisibleSuppliersState,
   isAuthorizationError,
   isCurrentSuppliersRequest,
@@ -49,6 +50,17 @@ function deferred<T>() {
 }
 
 describe("suppliers page organization and mutation state", () => {
+  it("filters suppliers by name, email, phone, or address", () => {
+    const acme = supplier("acme", { name: "Acme Foods", email: "sales@acme.test", phone: "555-0101", address: "Market Street" });
+    const other = supplier("other", { name: "Other Supply", email: "hello@other.test", phone: "555-0202", address: "Oak Avenue" });
+
+    assert.deepEqual(filterSuppliers([acme, other], "  ACME "), [acme]);
+    assert.deepEqual(filterSuppliers([acme, other], "hello@other.test"), [other]);
+    assert.deepEqual(filterSuppliers([acme, other], "555-0101"), [acme]);
+    assert.deepEqual(filterSuppliers([acme, other], "oak avenue"), [other]);
+    assert.deepEqual(filterSuppliers([acme, other], "missing"), []);
+  });
+
   it("loads suppliers using only the supplied organization ID", async () => {
     const calls: string[] = [];
     const loaded = await loadSuppliersPageData("org-b", async (organizationId) => {

@@ -13,6 +13,15 @@ const dateFormat = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeS
 export default function StockEventsPage() {
   const { selectedOrganization, status } = useOrganization();
   const organizationId = selectedOrganization?.organizationId ?? null;
+
+  if (!canLoadTenantDashboard(status, organizationId) || !organizationId) {
+    return <section className="products-page"><h1>Stock Events</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view stock events.'}</p></section>;
+  }
+
+  return <StockEventsForOrganization key={organizationId} organizationId={organizationId} />;
+}
+
+function StockEventsForOrganization({ organizationId }: { organizationId: string }) {
   const [events, setEvents] = useState<StockEvent[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,10 +67,6 @@ export default function StockEventsPage() {
       })
       .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
   }, [events, filter, productsById]);
-
-  if (!canLoadTenantDashboard(status, organizationId) || !organizationId) {
-    return <section className="products-page"><h1>Stock Events</h1><p role="status">{getOrganizationContextMessage(status) ?? 'Select an organization to view stock events.'}</p></section>;
-  }
 
   return (
     <section className="products-page" aria-labelledby="stock-events-heading">
