@@ -1,0 +1,63 @@
+{
+  "synthetic_only": true,
+  "network_scope": "loopback Uvicorn HTTP; no Express or database",
+  "configured_limits_from_source": {
+    "products": 25,
+    "history_days_per_product": 730,
+    "aggregate_product_days": 1500,
+    "raw_sales_records": 100000,
+    "body_bytes": 16777216
+  },
+  "cases": [
+    {
+      "case": "within_limits_1x30",
+      "expected_status": 200,
+      "matches_expected": true,
+      "status": 200,
+      "detail": null,
+      "response_products": 1,
+      "latency_ms": 479.6352998819202,
+      "request_body_bytes": 2201
+    },
+    {
+      "case": "maximum_product_days_25x60",
+      "expected_status": 200,
+      "matches_expected": true,
+      "status": 200,
+      "detail": null,
+      "response_products": 25,
+      "latency_ms": 9177.001799922436,
+      "request_body_bytes": 69977
+    },
+    {
+      "case": "over_product_count_26x1",
+      "expected_status": 413,
+      "matches_expected": true,
+      "status": 413,
+      "detail": "Forecast request exceeds the maximum of 25 products.",
+      "response_products": null,
+      "latency_ms": 4.793999949470162,
+      "request_body_bytes": 6852
+    },
+    {
+      "case": "over_aggregate_product_days_25x61",
+      "expected_status": 413,
+      "matches_expected": false,
+      "status": 200,
+      "detail": null,
+      "response_products": 25,
+      "latency_ms": 9777.658500010148,
+      "request_body_bytes": 71714
+    },
+    {
+      "case": "over_per_product_history_1x731",
+      "expected_status": 413,
+      "matches_expected": true,
+      "status": 413,
+      "detail": "Forecast history exceeds the maximum of 730 days per product.",
+      "response_products": null,
+      "latency_ms": 6.110900081694126,
+      "request_body_bytes": 42862
+    }
+  ]
+}

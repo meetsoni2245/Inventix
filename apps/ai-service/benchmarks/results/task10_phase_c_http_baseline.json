@@ -1,0 +1,167 @@
+{
+  "synthetic_only": true,
+  "network_scope": "loopback Uvicorn HTTP; excludes Express, Nginx, database, and deployment network",
+  "products": 1,
+  "history_days": 30,
+  "request_body_bytes": 2200,
+  "warmup_status": 200,
+  "environment": {
+    "python": "3.15.0 (tags/v3.15.0:d220409, Oct  9 2026, 11:55:56) [MSC v.1951 64 bit (AMD64)]",
+    "platform": "win32",
+    "logical_cpu_count": 16
+  },
+  "groups": [
+    {
+      "concurrency": 1,
+      "request_count": 100,
+      "success_count": 100,
+      "failed_count": 0,
+      "timeout_count": 0,
+      "http_504_count": 0,
+      "failures": [],
+      "mean_latency_ms": 487.2185059986077,
+      "median_latency_ms": 479.70274998806417,
+      "p50_latency_ms": 479.70274998806417,
+      "p95_latency_ms": 533.5032001603395,
+      "p99_latency_ms": 556.0339000076056,
+      "throughput_requests_per_second": 2.0501290292765866,
+      "wall_seconds": 48.77741770003922,
+      "process_cpu_seconds": 48.5,
+      "peak_python_bytes": 2050767,
+      "current_python_bytes_before": 0,
+      "current_python_bytes_after": 1526341,
+      "current_python_growth_bytes": 1526341,
+      "sampled_rss_before_bytes": 194232320,
+      "sampled_rss_after_bytes": 198254592,
+      "rss_growth_bytes": 4022272,
+      "sampled_peak_rss_bytes": 198303744,
+      "sampled_rss_delta_bytes": 4071424,
+      "fallback_count": 0,
+      "selection_status_counts": {
+        "selected": 100
+      },
+      "response_signature_count": 1,
+      "response_signatures_consistent": true,
+      "response_signature_counts": {
+        "aa21aaf12ad5621734b28fea0779f772d6442a35256e05237e2915e1f54c3b5b": 100
+      },
+      "http_status_counts": {
+        "200": 100
+      }
+    },
+    {
+      "concurrency": 2,
+      "request_count": 100,
+      "success_count": 100,
+      "failed_count": 0,
+      "timeout_count": 0,
+      "http_504_count": 0,
+      "failures": [],
+      "mean_latency_ms": 936.3695620000362,
+      "median_latency_ms": 929.0851500118151,
+      "p50_latency_ms": 929.0851500118151,
+      "p95_latency_ms": 995.018000015989,
+      "p99_latency_ms": 1062.9451000131667,
+      "throughput_requests_per_second": 2.126049024475275,
+      "wall_seconds": 47.03560400009155,
+      "process_cpu_seconds": 47.140625,
+      "peak_python_bytes": 3403712,
+      "current_python_bytes_before": 0,
+      "current_python_bytes_after": 1145849,
+      "current_python_growth_bytes": 1145849,
+      "sampled_rss_before_bytes": 198254592,
+      "sampled_rss_after_bytes": 200589312,
+      "rss_growth_bytes": 2334720,
+      "sampled_peak_rss_bytes": 200667136,
+      "sampled_rss_delta_bytes": 2412544,
+      "fallback_count": 0,
+      "selection_status_counts": {
+        "selected": 100
+      },
+      "response_signature_count": 1,
+      "response_signatures_consistent": true,
+      "response_signature_counts": {
+        "aa21aaf12ad5621734b28fea0779f772d6442a35256e05237e2915e1f54c3b5b": 100
+      },
+      "http_status_counts": {
+        "200": 100
+      }
+    },
+    {
+      "concurrency": 4,
+      "request_count": 100,
+      "success_count": 100,
+      "failed_count": 0,
+      "timeout_count": 0,
+      "http_504_count": 0,
+      "failures": [],
+      "mean_latency_ms": 1961.2385769980028,
+      "median_latency_ms": 1951.9261000677943,
+      "p50_latency_ms": 1951.9261000677943,
+      "p95_latency_ms": 2120.7699000369757,
+      "p99_latency_ms": 2166.7209998704493,
+      "throughput_requests_per_second": 2.015694117805846,
+      "wall_seconds": 49.61070189997554,
+      "process_cpu_seconds": 49.828125,
+      "peak_python_bytes": 3908210,
+      "current_python_bytes_before": 0,
+      "current_python_bytes_after": 2010766,
+      "current_python_growth_bytes": 2010766,
+      "sampled_rss_before_bytes": 200589312,
+      "sampled_rss_after_bytes": 202387456,
+      "rss_growth_bytes": 1798144,
+      "sampled_peak_rss_bytes": 202526720,
+      "sampled_rss_delta_bytes": 1937408,
+      "fallback_count": 0,
+      "selection_status_counts": {
+        "selected": 100
+      },
+      "response_signature_count": 1,
+      "response_signatures_consistent": true,
+      "response_signature_counts": {
+        "aa21aaf12ad5621734b28fea0779f772d6442a35256e05237e2915e1f54c3b5b": 100
+      },
+      "http_status_counts": {
+        "200": 100
+      }
+    },
+    {
+      "concurrency": 5,
+      "request_count": 100,
+      "success_count": 100,
+      "failed_count": 0,
+      "timeout_count": 0,
+      "http_504_count": 0,
+      "failures": [],
+      "mean_latency_ms": 2413.545036003925,
+      "median_latency_ms": 2389.0800999943167,
+      "p50_latency_ms": 2389.0800999943167,
+      "p95_latency_ms": 2716.931600123644,
+      "p99_latency_ms": 2830.028699943796,
+      "throughput_requests_per_second": 2.0492490952968923,
+      "wall_seconds": 48.798362399917096,
+      "process_cpu_seconds": 48.5625,
+      "peak_python_bytes": 4792962,
+      "current_python_bytes_before": 0,
+      "current_python_bytes_after": 2777616,
+      "current_python_growth_bytes": 2777616,
+      "sampled_rss_before_bytes": 202387456,
+      "sampled_rss_after_bytes": 199135232,
+      "rss_growth_bytes": -3252224,
+      "sampled_peak_rss_bytes": 205234176,
+      "sampled_rss_delta_bytes": 2846720,
+      "fallback_count": 0,
+      "selection_status_counts": {
+        "selected": 100
+      },
+      "response_signature_count": 1,
+      "response_signatures_consistent": true,
+      "response_signature_counts": {
+        "aa21aaf12ad5621734b28fea0779f772d6442a35256e05237e2915e1f54c3b5b": 100
+      },
+      "http_status_counts": {
+        "200": 100
+      }
+    }
+  ]
+}

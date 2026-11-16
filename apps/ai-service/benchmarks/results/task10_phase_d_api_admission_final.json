@@ -1,0 +1,73 @@
+{
+  "synthetic_only": true,
+  "network_scope": "loopback Uvicorn HTTP; no Express or database",
+  "configured_limits_from_source": {
+    "products": 25,
+    "history_days_per_product": 730,
+    "aggregate_product_days": 1500,
+    "raw_sales_records": 100000,
+    "body_bytes": 16777216
+  },
+  "cases": [
+    {
+      "case": "within_limits_1x30",
+      "expected_status": 200,
+      "matches_expected": true,
+      "status": 200,
+      "detail": null,
+      "response_products": 1,
+      "latency_ms": 480.3422000259161,
+      "request_body_bytes": 2181
+    },
+    {
+      "case": "maximum_product_days_25x60",
+      "expected_status": 200,
+      "matches_expected": true,
+      "status": 200,
+      "detail": null,
+      "response_products": 25,
+      "latency_ms": 10711.665800074115,
+      "request_body_bytes": 92488
+    },
+    {
+      "case": "maximum_per_product_history_1x730",
+      "expected_status": 200,
+      "matches_expected": true,
+      "status": 200,
+      "detail": null,
+      "response_products": 1,
+      "latency_ms": 660.6309001799673,
+      "request_body_bytes": 42784
+    },
+    {
+      "case": "over_product_count_26x1",
+      "expected_status": 413,
+      "matches_expected": true,
+      "status": 413,
+      "detail": "Forecast request exceeds the maximum of 25 products.",
+      "response_products": null,
+      "latency_ms": 3.429400036111474,
+      "request_body_bytes": 7122
+    },
+    {
+      "case": "over_aggregate_product_days_25x61",
+      "expected_status": 413,
+      "matches_expected": true,
+      "status": 413,
+      "detail": "Forecast request exceeds the maximum aggregate history workload of 1500 product-days.",
+      "response_products": null,
+      "latency_ms": 10.218699928373098,
+      "request_body_bytes": 93938
+    },
+    {
+      "case": "over_per_product_history_1x731",
+      "expected_status": 413,
+      "matches_expected": true,
+      "status": 413,
+      "detail": "Forecast history exceeds the maximum of 730 days per product.",
+      "response_products": null,
+      "latency_ms": 4.830999998375773,
+      "request_body_bytes": 42842
+    }
+  ]
+}
