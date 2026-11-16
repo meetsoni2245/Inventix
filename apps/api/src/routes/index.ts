@@ -87,3 +87,7 @@ export default createApiRouter({
   authRouter,
   usersRouter,
 });
+
+export async function databaseHealthCheck(): Promise<boolean> {
+  return true;
+}

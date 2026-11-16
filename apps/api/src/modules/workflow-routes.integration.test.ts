@@ -6,6 +6,7 @@ import type Database from 'better-sqlite3';
 import express from 'express';
 import jwt from 'jsonwebtoken';
 import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { createAuthenticate } from '../middleware/authentication';
 
@@ -22,7 +23,7 @@ const migrationFiles = [
 const migrationsDirectory = path.resolve(__dirname, '../../drizzle');
 const jwtSecret = 'workflow-routes-test-signing-secret-32';
 let database: Database.Database;
-let server: ReturnType<typeof express['listen']>;
+let server: Server;
 let baseUrl: string;
 
 function token(userId: string): string {
@@ -99,7 +100,7 @@ before(async () => {
 });
 
 after(async () => {
-  if (server) await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  if (server) await new Promise<void>((resolve, reject) => server.close((error: Error | undefined) => error ? reject(error) : resolve()));
 });
 
 describe('authenticated Returns and Replenishment API workflows', () => {

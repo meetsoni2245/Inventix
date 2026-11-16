@@ -199,7 +199,8 @@ Authorization: Bearer <token>
 
 Database
 
-Inventix currently uses SQLite with Drizzle ORM and better-sqlite3.
+The Docker/API server runtime requires PostgreSQL with Drizzle ORM. SQLite modules remain
+for the legacy local scripts and test suite; the API server does not load them.
 
 Runtime database:
 
@@ -424,23 +425,24 @@ Prefer explicit business rules over implicit behavior.
 
 ## Production Docker Deployment
 
-Inventix provides a complete containerized stack using Docker and Docker Compose with three services:
+Inventix runs a containerized web, API, AI service, and PostgreSQL database stack:
 
 1. **Frontend (`web`)**: Vite + React static SPA served by Nginx with reverse proxy to `/api` and `/health`, and SPA history fallback.
-2. **API (`api`)**: Express Node.js application running compiled TypeScript with native `better-sqlite3` and persistent SQLite volume mount.
+2. **API (`api`)**: Express Node.js application using PostgreSQL and Drizzle migrations.
 3. **AI Service (`ai-service`)**: Python 3.11 FastAPI service running on Uvicorn.
+4. **Database (`postgres`)**: PostgreSQL 16 with a persistent named volume.
 
 ### Prerequisites
 
 - Docker Engine 24+ and Docker Compose v2+
-- Existing SQLite database in `database/inventix.db`
+- PostgreSQL environment values and the dedicated AI secret file (see the PostgreSQL Docker Demonstration section below).
 
 ### 1. Configuration
 
 Create or configure your environment file (`.env` in the repository root):
 
 ```bash
-cp .env.example .env
+if [ ! -f .env ]; then cp .env.example .env; fi
 ```
 
 Ensure `JWT_SECRET` is set to a secure, random string with at least 32 characters in production:
@@ -450,7 +452,6 @@ JWT_SECRET=your-secure-random-32-character-secret-minimum
 PORT=3000
 WEB_PORT=80
 CORS_ORIGIN=http://localhost
-DATABASE_URL=/app/database/inventix.db
 AI_SERVICE_URL=http://ai-service:8000
 ```
 
@@ -463,10 +464,11 @@ and a 30-second upstream timeout. Configure the corresponding `AI_*` variables i
 The counters and concurrency slots are in-memory, per API process, and reset on restart; they do
 not coordinate multiple API replicas.
 
-The FastAPI service currently contains its business endpoints behind a containment middleware that
-returns `503` until that service has its own authentication and tenant-authorization boundary.
-The safeguards above limit API-side attempts; they do not mean that a production AI inference path
-is enabled.
+The FastAPI service verifies a dedicated short-lived service JWT and organization header
+before handling forecast, stockout, and replenishment inference requests. The Express API
+loads the selected organization's sales, inventory, and stock events from its configured
+database and sends that bounded context to the AI service. In-memory usage limits reset
+on API restart and do not coordinate multiple replicas.
 
 ### 2. Building Images
 
@@ -484,7 +486,7 @@ Start the full stack in detached mode:
 docker compose up -d
 ```
 
-Docker Compose checks the health of `ai-service` before starting `api`, and checks the health of `api` before launching `web`.
+Docker Compose waits for healthy PostgreSQL and AI services before starting the API, then waits for API health before launching the web frontend. The API applies migrations before it listens.
 
 ### 4. Viewing Logs and Checking Health
 
@@ -527,26 +529,73 @@ docker compose down
 
 ### 7. Database Persistence & Backup
 
-The SQLite database is mounted from `./database` on the host to `/app/database` inside the container.
+PostgreSQL data is stored in the `postgres-data` named volume. Back up the database with `pg_dump` from the running PostgreSQL container.
 
 To create a safe backup while the stack is active:
 
 ```bash
-# On Linux / macOS:
-cp database/inventix.db database/inventix.db.backup-$(date +%Y%m%d%H%M%S)
-
-# On Windows PowerShell:
-Copy-Item database/inventix.db "database/inventix.db.backup-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
+docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > inventix-backup.sql
 ```
 
 ### Troubleshooting
 
 - **API fails with `JWT_SECRET must be configured with at least 32 characters in production`**: Verify `JWT_SECRET` in `.env` is at least 32 characters long.
 - **Port 80 already in use**: Set `WEB_PORT=8080` in `.env` and restart with `docker compose up -d`.
-- **Database permission issues**: The container runs under non-root `node` (UID 1000). Ensure host directory `./database` permits read/write access.
+- **Database startup or migration failures**: Check `docker compose logs postgres api` and verify PostgreSQL environment values.
 
 ---
 
 Project Status
 
-Inventix is under active development. The backend transactional foundation is implemented, while frontend integration, AI forecasting, replenishment intelligence, and several end-to-end workflows continue to be developed.
+## PostgreSQL Docker Demonstration
+
+Docker Compose uses PostgreSQL 16 as the API's only database. Its data lives in the
+`postgres-data` named volume. Before accepting traffic, the API takes a PostgreSQL
+advisory lock and applies the checked-in Drizzle migration. A migration error prevents
+the API from listening, and the web container waits for API health.
+
+1. Create `.env` from `.env.example` only if `.env` does not already exist. If it does,
+   merge the required PostgreSQL keys into it without overwriting existing values.
+   Replace `JWT_SECRET` and `POSTGRES_PASSWORD` with random values, and create the
+   dedicated AI service secret file. Keep both private; `.env` and `secrets/` are
+   gitignored.
+
+   ```bash
+   if [ ! -f .env ]; then cp .env.example .env; fi
+   mkdir -p secrets
+   openssl rand -hex 32
+   if [ ! -f secrets/ai-service-jwt-secret ]; then openssl rand -hex 32 > secrets/ai-service-jwt-secret; fi
+   ```
+
+   Put the first generated value in `.env` as `JWT_SECRET` and use the second as
+   `POSTGRES_PASSWORD`. Hex values avoid URL-encoding issues in the Compose connection
+   URL. Set a distinct AI service secret.
+
+2. Optionally set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env`.
+   On first startup the API creates that active administrator only if the email is
+   unused. Restarts never reset an existing account. Sign in and use organization
+   onboarding, then clear both bootstrap values.
+
+3. Start the demo with `docker compose up --build` and open `http://localhost` (or the
+   configured `WEB_PORT`). `/api` and `/health` are proxied by the web container.
+   PostgreSQL is not published on a host port. `docker compose down` preserves data;
+   `docker compose down -v` deletes the database volume.
+
+PostgreSQL routes currently support authentication, admin-only organization onboarding,
+users, products (including barcode lookup), suppliers, inventory adjustments, stock event
+history/adjustments, transactional sales checkout, saved forecast records, low-stock
+replenishment suggestions/requests, return approval and receipt/restocking workflows,
+and AI inference through the authenticated FastAPI service. Purchase orders are not yet
+implemented in the PostgreSQL router and return 503. SQLite implementations remain for
+legacy tests and scripts; the API server requires PostgreSQL and does not fall back to
+SQLite. The browser
+scanner uses the existing ZXing dependencies and PostgreSQL product barcode lookup.
+Checkout accepts an optional `Idempotency-Key`; the web POS keeps the key for a retry
+until it receives a successful receipt. Reusing a key with a different cart is rejected.
+AI service DNS and its dedicated HMAC secret are configured internally. Forecast
+inference and AI replenishment recommendations are advisory and do not persist forecasts
+or mutate purchase orders.
+
+Inventix is under active development. The PostgreSQL demo supports core inventory, sales,
+returns, forecasting, replenishment recommendations, and AI inference; purchase orders
+and full container-level end-to-end verification remain incomplete.

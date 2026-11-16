@@ -139,7 +139,7 @@ describe("products page organization and form state", () => {
 
     currentA.resolve([product("current-a")]);
     await currentACommit;
-    assert.equal(currentState?.products[0].id, "current-a");
+    assert.deepEqual(currentState?.products.map(({ id }) => id), ["current-a"]);
   });
 
   it("converts rupees to integer paise and rejects invalid precision", () => {
@@ -213,6 +213,7 @@ describe("products page organization and form state", () => {
           products: [product("new")],
           inventory: [inventory("new")],
           inventoryError: null,
+          inventoryAuthorizationError: false,
         };
       },
     );

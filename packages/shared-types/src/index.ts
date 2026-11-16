@@ -7,6 +7,7 @@
 // User & Authentication
 // ========================================
 
+// Registration response: excludes passwordHash.
 export interface User {
   id: string;
   name: string;
@@ -17,19 +18,33 @@ export interface User {
   updatedAt: string;
 }
 
-export type RegisterResponse = User;
+// Login and user-management response.
+export type PublicUser = Omit<User, 'isActive'>;
 
-export type LoginUser = Omit<User, 'isActive'>;
+// Backward-compatible alias.
+export type LoginUser = PublicUser;
+
+export type RegisterResponse = User;
 
 export interface LoginRequest {
   email: string;
   password: string;
 }
 
+export type LoginInput = LoginRequest;
+
+export interface RegisterInput {
+  name: string;
+  email: string;
+  password: string;
+}
+
 export interface AuthResponse {
-  user: LoginUser;
+  user: PublicUser;
   token: string;
 }
+
+export type LoginResponse = AuthResponse;
 
 
 // ========================================

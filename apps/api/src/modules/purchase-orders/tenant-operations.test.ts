@@ -49,6 +49,8 @@ describe('tenant purchase order ownership and authorization', () => {
     return operations.create(
       {
         id: randomUUID(),
+        organizationId: organizationA.organizationId,
+        poNumber: `TEST-${randomUUID()}`,
         supplierId,
         productId: productA,
         quantity: 2,
@@ -223,6 +225,8 @@ describe('tenant purchase order ownership and authorization', () => {
           operations.create(
             {
               id: randomUUID(),
+              organizationId: organizationA.organizationId,
+              poNumber: `TEST-${randomUUID()}`,
               supplierId: supplierA,
               productId,
               quantity: 2,
@@ -245,6 +249,8 @@ describe('tenant purchase order ownership and authorization', () => {
   it('rejects missing, invalid, and inactive organization contexts', () => {
     const input = {
       id: randomUUID(),
+      organizationId: organizationA.organizationId,
+      poNumber: `TEST-${randomUUID()}`,
       supplierId: supplierA,
       productId: productA,
       quantity: 1,
@@ -322,6 +328,8 @@ describe('tenant purchase order ownership and authorization', () => {
     const otherOrganizationOrder = operations.create(
       {
         id: randomUUID(),
+        organizationId: organizationA.organizationId,
+        poNumber: `TEST-${randomUUID()}`,
         supplierId: supplierB,
         productId: productB,
         quantity: 3,
@@ -388,6 +396,8 @@ describe('tenant purchase order ownership and authorization', () => {
     const managerOrder = operations.create(
       {
         id: randomUUID(),
+        organizationId: organizationA.organizationId,
+        poNumber: `TEST-${randomUUID()}`,
         supplierId: supplierA,
         productId: productA,
         quantity: 1,
@@ -402,6 +412,8 @@ describe('tenant purchase order ownership and authorization', () => {
         operations.create(
           {
             id: randomUUID(),
+            organizationId: organizationA.organizationId,
+            poNumber: `TEST-${randomUUID()}`,
             supplierId: supplierA,
             productId: productA,
             quantity: 1,
@@ -417,6 +429,8 @@ describe('tenant purchase order ownership and authorization', () => {
         operations.create(
           {
             id: randomUUID(),
+            organizationId: organizationA.organizationId,
+            poNumber: `TEST-${randomUUID()}`,
             supplierId: supplierA,
             productId: productA,
             quantity: 1,
@@ -451,6 +465,8 @@ describe('tenant purchase order ownership and authorization', () => {
     const orderB = operations.create(
       {
         id: randomUUID(),
+        organizationId: organizationA.organizationId,
+        poNumber: `TEST-${randomUUID()}`,
         supplierId: supplierB,
         productId: productB,
         quantity: 2,

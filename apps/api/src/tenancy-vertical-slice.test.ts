@@ -422,6 +422,25 @@ describe('organization-owned products over authenticated API routes', () => {
     assert.deepEqual(await membershipResponse.json(), []);
   });
 
+  it('allows a database-authenticated global administrator to create an organization', async () => {
+    const response = await fetch(`${baseUrl}/api/organizations`, {
+      method: 'POST',
+      headers: {
+        ...Object.fromEntries(authHeaders('staff-a', undefined, 'user')),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ name: 'Administrator Organization' }),
+    });
+
+    assert.equal(response.status, 201);
+    const created = (await response.json()) as {
+      id: string;
+      membership: { userId: string; role: string };
+    };
+    assert.equal(created.membership.userId, 'staff-a');
+    assert.equal(created.membership.role, 'Owner');
+  });
+
   it('enforces tenant-safe supplier CRUD, membership roles, validation, and PO delete constraints', async () => {
     const organizationA = await createOrganization('owner-a', 'Supplier Organization A');
     const organizationB = await createOrganization('owner-b', 'Supplier Organization B');

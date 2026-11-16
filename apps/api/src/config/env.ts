@@ -3,6 +3,7 @@ import { DEFAULT_DATABASE_PATH } from './database-path';
 import { loadEnvironmentFiles } from './env-loader';
 import { resolveJwtSecret } from './jwt-secret';
 import { resolveAiServiceSecret } from './ai-service-secret';
+import { emptyOptionalEnvironmentValue } from './env-values';
 
 loadEnvironmentFiles();
 
@@ -19,6 +20,14 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
   JWT_SECRET: z.string().min(32).optional(),
+  BOOTSTRAP_ADMIN_EMAIL: z.preprocess(
+    emptyOptionalEnvironmentValue,
+    z.string().trim().email().optional()
+  ),
+  BOOTSTRAP_ADMIN_PASSWORD: z.preprocess(
+    emptyOptionalEnvironmentValue,
+    z.string().min(12).optional()
+  ),
   JWT_EXPIRES_IN: z.string().min(1, 'JWT_EXPIRES_IN must not be empty').default('8h'),
   AI_SERVICE_URL: z
     .string()
@@ -42,6 +51,15 @@ if (!_env.success) {
     ...new Set(_env.error.issues.map((issue) => issue.path.join('.')).filter(Boolean)),
   ];
   console.error(`Invalid environment variables: ${invalidVariables.join(', ')}`);
+  throw new Error('Invalid environment variables');
+}
+
+if (_env.data.NODE_ENV === 'production' && !/^postgres(?:ql)?:\/\//i.test(_env.data.DATABASE_URL)) {
+  console.error('Invalid environment variables: DATABASE_URL must be a PostgreSQL connection URL in production');
+  throw new Error('Invalid environment variables');
+}
+if (Boolean(_env.data.BOOTSTRAP_ADMIN_EMAIL) !== Boolean(_env.data.BOOTSTRAP_ADMIN_PASSWORD)) {
+  console.error('Invalid environment variables: set both BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD');
   throw new Error('Invalid environment variables');
 }
 

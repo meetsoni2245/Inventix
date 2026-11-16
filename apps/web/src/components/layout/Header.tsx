@@ -74,7 +74,6 @@ export function Header() {
       </div>
       <div className="header-user" aria-label={`Signed in as ${displayName}`}>
         <span className="user-name">{displayName}</span>
-        <span className="dropdown-indicator" aria-hidden="true">▾</span>
       </div>
     </header>
   );

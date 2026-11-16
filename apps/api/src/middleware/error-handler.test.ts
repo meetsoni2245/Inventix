@@ -4,6 +4,8 @@ import { ZodError, z } from 'zod';
 import { errorHandler } from './error-handler';
 import { AppError, ConflictError, NotFoundError } from '../utils/errors';
 
+type ErrorBody = { error: { message: string; stack?: string } };
+
 function mockResponse() {
   const captured: { statusCode?: number; body?: unknown } = {};
   const res = {
@@ -27,8 +29,8 @@ describe('errorHandler', () => {
     errorHandler(error, {} as never, res as never, () => {});
 
     assert.equal(captured.statusCode, 409);
-    assert.equal((captured.body as { error: { message: string } }).error.message, "Product with SKU 'EXISTING' already exists");
-    assert.equal((captured.body as { error: { message: string } }).error.stack, undefined);
+    assert.equal((captured.body as ErrorBody).error.message, "Product with SKU 'EXISTING' already exists");
+    assert.equal((captured.body as ErrorBody).error.stack, undefined);
   });
 
   it('returns 500 with a generic message for a plain Error', () => {
@@ -38,8 +40,8 @@ describe('errorHandler', () => {
     errorHandler(error, {} as never, res as never, () => {});
 
     assert.equal(captured.statusCode, 500);
-    assert.equal((captured.body as { error: { message: string } }).error.message, 'Internal server error');
-    assert.equal((captured.body as { error: { message: string } }).error.stack, undefined);
+    assert.equal((captured.body as ErrorBody).error.message, 'Internal server error');
+    assert.equal((captured.body as ErrorBody).error.stack, undefined);
   });
 
   it('does not leak raw messages or stack traces for unexpected errors', () => {
@@ -50,11 +52,11 @@ describe('errorHandler', () => {
 
     assert.equal(captured.statusCode, 500);
     assert.notEqual(
-      (captured.body as { error: { message: string } }).error.message,
+      (captured.body as ErrorBody).error.message,
       'Unexpected internal failure at /secrets/config'
     );
-    assert.equal((captured.body as { error: { message: string } }).error.message, 'Internal server error');
-    assert.equal((captured.body as { error: { message: string } }).error.stack, undefined);
+    assert.equal((captured.body as ErrorBody).error.message, 'Internal server error');
+    assert.equal((captured.body as ErrorBody).error.stack, undefined);
   });
 
   it('returns 400 for ZodError with a safe message', () => {
@@ -64,7 +66,7 @@ describe('errorHandler', () => {
       {
         code: 'too_small',
         minimum: 1,
-        type: 'number',
+        origin: 'number',
         inclusive: true,
         exact: false,
         message: 'Number must be greater than or equal to 1',
@@ -75,7 +77,7 @@ describe('errorHandler', () => {
     errorHandler(error, {} as never, res as never, () => {});
 
     assert.equal(captured.statusCode, 400);
-    assert.equal((captured.body as { error: { message: string } }).error.message, 'Validation failed');
+    assert.equal((captured.body as ErrorBody).error.message, 'Validation failed');
     assert.ok(Array.isArray((captured.body as { error: { issues: unknown } }).error.issues));
   });
 
@@ -86,8 +88,8 @@ describe('errorHandler', () => {
     errorHandler(error, {} as never, res as never, () => {});
 
     assert.equal(captured.statusCode, 404);
-    assert.equal((captured.body as { error: { message: string } }).error.message, "Sale with ID 'abc' not found");
-    assert.equal((captured.body as { error: { message: string } }).error.stack, undefined);
+    assert.equal((captured.body as ErrorBody).error.message, "Sale with ID 'abc' not found");
+    assert.equal((captured.body as ErrorBody).error.stack, undefined);
   });
 
   it('treats an AppError with a custom status code', () => {
@@ -97,6 +99,6 @@ describe('errorHandler', () => {
     errorHandler(error, {} as never, res as never, () => {});
 
     assert.equal(captured.statusCode, 401);
-    assert.equal((captured.body as { error: { message: string } }).error.message, 'Authentication required');
+    assert.equal((captured.body as ErrorBody).error.message, 'Authentication required');
   });
 });

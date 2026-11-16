@@ -178,12 +178,12 @@ describe('organization membership service', () => {
       assert.ok(removed.endedAt);
       assert.equal(countAuditEvents(database), 2);
       assert.equal(
-        database
+        (database
           .prepare(
             `SELECT COUNT(*) AS count FROM organization_audit_events
              WHERE outcome = 'success' AND reason IS NOT NULL`
           )
-          .get()?.count,
+          .get() as { count: number } | undefined)?.count,
         2
       );
     } finally {
@@ -252,9 +252,9 @@ describe('organization membership service', () => {
         /Authentication required/
       );
       assert.equal(
-        database
+        (database
           .prepare('SELECT status, role FROM organization_memberships WHERE id = ?')
-          .get('disabled-owner-membership')?.role,
+          .get('disabled-owner-membership') as { role: string } | undefined)?.role,
         'Owner'
       );
     } finally {
@@ -278,9 +278,9 @@ describe('organization membership service', () => {
         /Organization membership not found/
       );
       assert.equal(
-        database
+        (database
           .prepare('SELECT status FROM organization_memberships WHERE id = ?')
-          .get('staff-membership')?.status,
+          .get('staff-membership') as { status: string } | undefined)?.status,
         'removed'
       );
     } finally {
@@ -314,9 +314,9 @@ describe('organization membership service', () => {
         /Organization membership not found/
       );
       assert.equal(
-        database
+        (database
           .prepare('SELECT status FROM organization_memberships WHERE id = ?')
-          .get('staff-membership')?.status,
+          .get('staff-membership') as { status: string } | undefined)?.status,
         'active'
       );
     } finally {
@@ -355,9 +355,9 @@ describe('organization membership service', () => {
         /audit write failed/
       );
       assert.equal(
-        database
+        (database
           .prepare('SELECT role FROM organization_memberships WHERE id = ?')
-          .get('staff-membership')?.role,
+          .get('staff-membership') as { role: string } | undefined)?.role,
         'Staff'
       );
       assert.equal(countAuditEvents(database), 0);

@@ -41,8 +41,29 @@ export async function checkout(
   organizationId: string,
   input: CheckoutSaleInput
 ): Promise<CheckoutResult> {
-  return tenantApiFetch<CheckoutResult>('/api/sales/checkout', organizationId, {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
+  const storageKey = `inventix:checkout:${encodeURIComponent(organizationId)}:${encodeURIComponent(JSON.stringify(input))}`;
+  let idempotencyKey = '';
+  try {
+    idempotencyKey = sessionStorage.getItem(storageKey) ?? '';
+    if (!idempotencyKey) {
+      idempotencyKey = crypto.randomUUID();
+      sessionStorage.setItem(storageKey, idempotencyKey);
+    }
+  } catch {
+    // The checkout stays transactional; retry de-duplication is best effort if storage is blocked.
+    idempotencyKey = crypto.randomUUID();
+  }
+
+  try {
+    const receipt = await tenantApiFetch<CheckoutResult>('/api/sales/checkout', organizationId, {
+      method: 'POST',
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      body: JSON.stringify(input),
+    });
+    try { sessionStorage.removeItem(storageKey); } catch { /* storage may be unavailable */ }
+    return receipt;
+  } catch (error) {
+    // Keep the same key for a retry after a timeout or lost response.
+    throw error;
+  }
 }
