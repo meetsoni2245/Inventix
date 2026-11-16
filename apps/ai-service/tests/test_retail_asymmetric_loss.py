@@ -129,6 +129,28 @@ def test_zero_actual_demand_normalization():
     assert block.normalized_loss_per_observation == 15.0  # (30.0 * 1.0) / 2 = 15.0
 
 
+def test_asymmetric_loss_rejects_non_finite_cost_weights():
+    with pytest.raises(Exception):
+        AsymmetricCostConfig(underforecast_cost=float("inf"))
+    config = AsymmetricCostConfig()
+    config = config.model_copy(update={"overforecast_cost": float("inf")})
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        score_single_observation(1.0, 1.0, cost_config=config)
+
+
+def test_asymmetric_loss_aggregates_unrounded_observation_values():
+    observations = [
+        score_single_observation(0.00003, 0.0),
+        score_single_observation(0.00003, 0.0),
+    ]
+    assert observations[0].inventory_loss == pytest.approx(0.00006)
+    block = compute_asymmetric_loss_metric_block(observations)
+    # Raw losses sum to 0.00012, rounded once to the public four-decimal report.
+    # Rounding each row first would produce 0.0002 instead.
+    assert block.total_inventory_loss == 0.0001
+    assert block.total_underforecast_units == 0.0001
+
+
 # 8. Empty cohorts handling
 def test_empty_cohort_handling():
     block = compute_asymmetric_loss_metric_block([])

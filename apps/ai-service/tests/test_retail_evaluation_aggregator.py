@@ -71,7 +71,18 @@ def _make_dummy_backtest_result(
             else 0.0,
             actual_demand_sum=actual_demand,
             predicted_demand_sum=pred_demand,
+            absolute_error_sum=mae * evaluated_obs,
+            squared_error_sum=(rmse ** 2) * evaluated_obs,
             evaluation_status="evaluated",
+            predictions=[
+                {
+                    "date": (date(2022, 7, 7) + timedelta(days=i)).isoformat(),
+                    "actual": actual_demand / evaluated_obs,
+                    "predictedQuantityFloat": pred_demand / evaluated_obs,
+                    "is_censored": False,
+                }
+                for i in range(evaluated_obs)
+            ] if evaluated_obs else [],
         )
         # Always provide moving_average baseline for comparisons
         holdout_results["moving_average"] = HoldoutFoldResult(
@@ -90,7 +101,18 @@ def _make_dummy_backtest_result(
             censoring_percentage=0.0,
             actual_demand_sum=actual_demand,
             predicted_demand_sum=pred_demand * 1.1,
+            absolute_error_sum=(mae * 1.5) * evaluated_obs,
+            squared_error_sum=((rmse * 1.5) ** 2) * evaluated_obs,
             evaluation_status="evaluated",
+            predictions=[
+                {
+                    "date": (date(2022, 7, 7) + timedelta(days=i)).isoformat(),
+                    "actual": actual_demand / evaluated_obs,
+                    "predictedQuantityFloat": (pred_demand * 1.1) / evaluated_obs,
+                    "is_censored": False,
+                }
+                for i in range(evaluated_obs)
+            ] if evaluated_obs else [],
         )
     else:
         holdout_results[selected_model] = HoldoutFoldResult(
@@ -164,6 +186,38 @@ def test_compute_aggregate_metric_block_empty():
     assert res.mae is None
     assert res.rmse is None
     assert res.pooled_wape is None
+
+
+@pytest.mark.parametrize(
+    ("actuals", "predictions", "censored_count"),
+    [
+        ([1.0], [], 0),
+        ([float("nan")], [1.0], 0),
+        ([1.0], [float("inf")], 0),
+        ([-1.0], [0.0], 0),
+        ([1.0], [-0.1], 0),
+        ([True], [1.0], 0),
+        ([], [], -1),
+        ([], [], True),
+        ([], [], 1.5),
+    ],
+)
+def test_compute_aggregate_metric_block_rejects_invalid_inputs(actuals, predictions, censored_count):
+    with pytest.raises(ValueError):
+        compute_aggregate_metric_block(actuals, predictions, censored_count=censored_count)
+
+
+@pytest.mark.parametrize(
+    ("actuals", "predictions"),
+    [
+        ([0.0], [1e200]),  # Squared error overflow.
+        ([1e308, 1e308], [1e308, 1e308]),  # Aggregate demand sum overflow.
+        ([1e-300], [1e308]),  # Finite terms, but WAPE overflows.
+    ],
+)
+def test_compute_aggregate_metric_block_rejects_overflow(actuals, predictions):
+    with pytest.raises(ValueError, match="overflow|non-finite"):
+        compute_aggregate_metric_block(actuals, predictions)
 
 
 # 4. Multi-level aggregation across all 5 dimensions
@@ -291,3 +345,68 @@ def test_privacy_aggregate_report_anonymization():
     # Raw secret product key must be absent from anonymized aggregate report
     assert "SECRET_TENANT_UUID_99999" not in report_dump_str
     assert "product_cohort_0001" in report_dump_str
+
+
+def test_selected_fallback_is_not_reported_as_champion():
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result(
+        "P_FALLBACK", selected_model="moving_average", selection_status="insufficient_evidence"
+    )
+    engine.add_result(result)
+    operational = engine.evaluate_all_levels().overall_pooled[0].operational
+    assert operational.champion_selected_count == 0
+    assert operational.fallback_selected_count == 1
+
+
+def test_missing_holdout_result_is_unattempted_not_a_failure():
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result("P_NOT_RUN")
+    result.holdout_results = {}
+    engine.add_result(result)
+    operational = engine.evaluate_all_levels().overall_pooled[0].operational
+    assert operational.total_evaluation_attempts == 0
+    assert operational.successful_runs == 0
+    assert operational.failed_runs == 0
+
+
+def test_pooled_aggregation_uses_exact_error_totals_not_rounded_metrics():
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result("P_EXACT", actual_demand=100.0, pred_demand=110.0)
+    result.holdout_results["seasonal_naive"].absolute_error_sum = 1.23456
+    result.holdout_results["seasonal_naive"].squared_error_sum = 2.34567
+    engine.add_result(result)
+    accuracy = engine.evaluate_all_levels().overall_pooled[0].accuracy
+    assert accuracy.total_absolute_error == 1.2346
+    assert accuracy.total_squared_error == 2.3457
+    assert accuracy.mae == round(1.23456 / 7, 4)
+
+
+def test_baseline_comparison_excludes_different_actual_population():
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result("P_DIFFERENT")
+    result.holdout_results["seasonal_naive"].predictions[0]["actual"] += 1.0
+    result.holdout_results["seasonal_naive"].predictions[1]["actual"] -= 1.0
+    engine.add_result(result)
+    comparison = engine.evaluate_all_levels().comparison_vs_baseline[0]
+    assert comparison["included_paired_products"] == 0
+    assert comparison["excluded_paired_products"] == 1
+    assert comparison["exclusion_reasons"] == {"different_actual_demand_population": 1}
+
+
+@pytest.mark.parametrize("duplicate_kind", ["identical", "horizon", "period"])
+def test_engine_rejects_duplicate_product_results(duplicate_kind):
+    engine = MultiLevelEvaluationEngine()
+    first = _make_dummy_backtest_result("P_DUPLICATE")
+    engine.add_result(first)
+    if duplicate_kind == "identical":
+        duplicate = first
+    elif duplicate_kind == "horizon":
+        duplicate = first.model_copy(update={"horizon_days": 14})
+    else:
+        duplicate_boundaries = first.boundaries.model_copy(update={
+            "tuning_end_date": "2022-07-05",
+            "holdout_start_date": "2022-07-06",
+        })
+        duplicate = first.model_copy(update={"boundaries": duplicate_boundaries})
+    with pytest.raises(ValueError, match="Duplicate product result"):
+        engine.add_result(duplicate)

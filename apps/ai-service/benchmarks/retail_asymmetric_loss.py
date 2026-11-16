@@ -45,11 +45,13 @@ class AsymmetricCostConfig(BaseModel):
     underforecast_cost: float = Field(
         default=2.0,
         ge=0.0,
+        allow_inf_nan=False,
         description="Cost penalty per unit of under-forecasting (illustrative lost sales / service penalty)",
     )
     overforecast_cost: float = Field(
         default=1.0,
         ge=0.0,
+        allow_inf_nan=False,
         description="Cost penalty per unit of over-forecasting (illustrative holding / obsolescence penalty)",
     )
     is_business_approved: bool = Field(
@@ -149,7 +151,12 @@ def score_single_observation(
         raise ValueError("forecast demand must be a finite, non-negative number.")
 
     config = cost_config or AsymmetricCostConfig()
-    if config.underforecast_cost < 0.0 or config.overforecast_cost < 0.0:
+    if (
+        not math.isfinite(config.underforecast_cost)
+        or not math.isfinite(config.overforecast_cost)
+        or config.underforecast_cost < 0.0
+        or config.overforecast_cost < 0.0
+    ):
         raise ValueError("Cost weights must be finite and non-negative.")
 
     # Censoring rules:
@@ -171,14 +178,14 @@ def score_single_observation(
 
     return ScoredObservationItem(
         business_date=business_date,
-        actual_demand=round(actual, 4),
-        forecast_demand=round(forecast, 4),
+        actual_demand=actual,
+        forecast_demand=forecast,
         availability_status=availability_status,
         is_incomplete=is_incomplete,
         is_censored=is_censored,
-        underforecast_units=round(underforecast, 4),
-        overforecast_units=round(overforecast, 4),
-        inventory_loss=round(loss, 4),
+        underforecast_units=underforecast,
+        overforecast_units=overforecast,
+        inventory_loss=loss,
     )
 
 

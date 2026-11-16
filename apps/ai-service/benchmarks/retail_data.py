@@ -21,8 +21,9 @@ def make_series(
     seed: int = 7308,
     pattern: str | None = None,
 ) -> ProductDemandSeries:
-    if history_days < 1:
-        raise ValueError("history_days must be positive")
+    _require_integer("product_index", product_index, minimum=0)
+    _require_integer("history_days", history_days, minimum=1)
+    _require_integer("seed", seed)
     pattern = pattern or PATTERNS[product_index % len(PATTERNS)]
     if pattern not in PATTERNS:
         raise ValueError(f"unknown synthetic demand pattern: {pattern}")
@@ -91,8 +92,9 @@ def make_series(
 
 
 def make_dataset(product_count: int, history_days: int, *, seed: int = 7308) -> PreparedDemandDataset:
-    if product_count < 0:
-        raise ValueError("product_count must not be negative")
+    _require_integer("product_count", product_count, minimum=0)
+    _require_integer("history_days", history_days, minimum=1)
+    _require_integer("seed", seed)
     products = [make_series(index, history_days, seed=seed) for index in range(product_count)]
     return PreparedDemandDataset(
         timezone="UTC", dateGrain="calendar-day", productCount=len(products),
@@ -102,8 +104,9 @@ def make_dataset(product_count: int, history_days: int, *, seed: int = 7308) -> 
 
 def make_raw_sales_records(record_count: int, *, product_count: int = 50, history_days: int = 730) -> list[dict]:
     """Create a deterministic raw transaction payload for preparation benchmarks."""
-    if record_count < 0 or product_count < 1 or history_days < 1:
-        raise ValueError("record_count must be nonnegative; product_count and history_days must be positive")
+    _require_integer("record_count", record_count, minimum=0)
+    _require_integer("product_count", product_count, minimum=1)
+    _require_integer("history_days", history_days, minimum=1)
     start = date(2022, 1, 1)
     records = []
     for index in range(record_count):
@@ -117,3 +120,11 @@ def make_raw_sales_records(record_count: int, *, product_count: int = 50, histor
             "soldAt": f"{(start + timedelta(days=(index // product_count) % history_days)).isoformat()}T12:00:00Z",
         })
     return records
+
+
+def _require_integer(name: str, value: object, *, minimum: int | None = None) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer.")
+    if minimum is not None and value < minimum:
+        qualifier = "non-negative" if minimum == 0 else "positive"
+        raise ValueError(f"{name} must be {qualifier}.")

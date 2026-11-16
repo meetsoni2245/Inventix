@@ -4,14 +4,32 @@ from __future__ import annotations
 
 import math
 import pytest
+from datetime import date, timedelta
 
 from benchmarks.retail_statistical_validation import (
     DEFAULT_BOOTSTRAP_REPLICATES,
     DEFAULT_BOOTSTRAP_SEED,
     BootstrapConfidenceIntervalReport,
+    ModelObservationDetail,
+    ModelObservationDetail,
+    PairedObservationDetail,
     PairedProductObservation,
     calculate_paired_product_bootstrap_ci,
+    _linear_percentile,
 )
+
+
+def _paired_details(actual: float, base_error: float, candidate_error: float, count: int):
+    per_actual = actual / count
+    return [
+        PairedObservationDetail(
+            business_date=(date(2023, 1, 1) + timedelta(days=index)).isoformat(),
+            actual_demand=per_actual,
+            baseline_prediction=per_actual + base_error / count,
+            candidate_prediction=per_actual + candidate_error / count,
+        )
+        for index in range(count)
+    ]
 
 
 def _make_paired_cohort(
@@ -34,6 +52,7 @@ def _make_paired_cohort(
                 candidate_actual_demand=actual,
                 candidate_abs_error=cand_err,
                 evaluated_observations=14,
+                observation_details=_paired_details(actual, base_err, cand_err, 14),
             )
         )
     return pairs
@@ -73,7 +92,7 @@ def test_candidate_clearly_worse_than_baseline():
     assert rep.ci_upper_bound is not None
     assert rep.ci_upper_bound < 0.0
     assert rep.ci_excludes_zero is True
-    assert rep.is_statistically_significant is False
+    assert rep.is_statistically_significant is True
     assert "Statistically significant regression" in rep.statistical_conclusion
 
 
@@ -95,6 +114,7 @@ def test_candidate_no_measurable_difference_ci_includes_zero():
                 candidate_actual_demand=actual,
                 candidate_abs_error=c_err,
                 evaluated_observations=7,
+                observation_details=_paired_details(actual, b_err, c_err, 7),
             )
         )
 
@@ -124,14 +144,15 @@ def test_insufficient_product_sample_size():
 def test_zero_total_actual_demand():
     pairs = [
         PairedProductObservation(
-            product_key="P_ZERO_1",
+            product_key=f"P_ZERO_{i}",
             baseline_actual_demand=0.0,
             baseline_abs_error=5.0,
             candidate_actual_demand=0.0,
             candidate_abs_error=4.0,
             evaluated_observations=7,
+            observation_details=_paired_details(0.0, 5.0, 4.0, 7),
         )
-        for _ in range(10)
+        for i in range(10)
     ]
     rep = calculate_paired_product_bootstrap_ci(pairs)
     assert rep.baseline_pooled_wape is None
@@ -152,6 +173,20 @@ def test_exclusion_tracking_divergent_demand():
             candidate_actual_demand=120.0,  # Divergent!
             candidate_abs_error=10.0,
             evaluated_observations=7,
+            baseline_observation_details=[
+                ModelObservationDetail(
+                    business_date=(date(2023, 2, 1) + timedelta(days=i)).isoformat(),
+                    actual_demand=100.0 / 7,
+                    prediction=100.0 / 7 + 10.0 / 7,
+                ) for i in range(7)
+            ],
+            candidate_observation_details=[
+                ModelObservationDetail(
+                    business_date=(date(2023, 2, 1) + timedelta(days=i)).isoformat(),
+                    actual_demand=120.0 / 7,
+                    prediction=120.0 / 7 + 10.0 / 7,
+                ) for i in range(7)
+            ],
         )
     )
     # Add non-finite product
@@ -169,7 +204,7 @@ def test_exclusion_tracking_divergent_demand():
     rep = calculate_paired_product_bootstrap_ci(pairs)
     assert rep.number_of_paired_products == 10
     assert rep.number_of_excluded_products == 2
-    assert "divergent_actual_demand_between_models" in rep.exclusion_reasons
+    assert "different_actual_demand_population" in rep.exclusion_reasons
     assert "non_finite_or_negative_metric_values" in rep.exclusion_reasons
 
 
@@ -183,6 +218,7 @@ def test_identical_model_predictions():
             candidate_actual_demand=100.0,
             candidate_abs_error=15.0,
             evaluated_observations=7,
+            observation_details=_paired_details(100.0, 15.0, 15.0, 7),
         )
         for i in range(10)
     ]
@@ -215,6 +251,7 @@ def test_privacy_report_no_raw_product_keys():
             candidate_actual_demand=100.0,
             candidate_abs_error=15.0,
             evaluated_observations=14,
+            observation_details=_paired_details(100.0, 20.0, 15.0, 14),
         )
         for i in range(10)
     ]
@@ -281,7 +318,7 @@ def test_observation_alignment_and_date_mismatch():
     assert rep.number_of_paired_products == 6
     assert rep.number_of_excluded_products == 2
     assert "duplicate_observation_dates_in_pair" in rep.exclusion_reasons
-    assert "non_finite_observation_values_in_pair" in rep.exclusion_reasons
+    assert "non_finite_or_negative_observation_values_in_pair" in rep.exclusion_reasons
 
 
 # 11. Zero-demand replicate tracking and >50% invalid replicates test
@@ -289,11 +326,11 @@ def test_zero_demand_replicates_tracking_and_excessive_inconclusive():
     # Construct a cohort where 4 out of 5 products have 0 actual demand, and only 1 has demand
     # Resampling will produce many bootstrap replicates with ONLY zero-demand products
     pairs = [
-        PairedProductObservation(product_key="P_ZERO_1", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7),
-        PairedProductObservation(product_key="P_ZERO_2", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7),
-        PairedProductObservation(product_key="P_ZERO_3", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7),
-        PairedProductObservation(product_key="P_ZERO_4", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7),
-        PairedProductObservation(product_key="P_POS_1", baseline_actual_demand=50.0, baseline_abs_error=5.0, candidate_actual_demand=50.0, candidate_abs_error=4.0, evaluated_observations=7),
+        PairedProductObservation(product_key="P_ZERO_1", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7, observation_details=_paired_details(0, 2, 1, 7)),
+        PairedProductObservation(product_key="P_ZERO_2", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7, observation_details=_paired_details(0, 2, 1, 7)),
+        PairedProductObservation(product_key="P_ZERO_3", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7, observation_details=_paired_details(0, 2, 1, 7)),
+        PairedProductObservation(product_key="P_ZERO_4", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7, observation_details=_paired_details(0, 2, 1, 7)),
+        PairedProductObservation(product_key="P_POS_1", baseline_actual_demand=50.0, baseline_abs_error=5.0, candidate_actual_demand=50.0, candidate_abs_error=4.0, evaluated_observations=7, observation_details=_paired_details(50, 5, 4, 7)),
     ]
 
     # Probability of drawing ALL zero-demand products in a sample of 5: (4/5)^5 = 0.32768 (~33%)
@@ -303,3 +340,211 @@ def test_zero_demand_replicates_tracking_and_excessive_inconclusive():
     assert rep.valid_replicate_pct == round((rep.bootstrap_replicates_valid / 1000) * 100.0, 2)
     # The report must explicitly document the methodological note
     assert any("temporal autocorrelation" in note for note in rep.methodological_notes)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"num_replicates": True},
+        {"num_replicates": 99.5},
+        {"min_products": True},
+        {"min_products": 0},
+        {"seed": True},
+        {"confidence_level": 0.5},
+        {"confidence_level": 1.0},
+        {"confidence_level": float("nan")},
+        {"confidence_level": float("inf")},
+    ],
+)
+def test_bootstrap_rejects_invalid_parameters(kwargs):
+    with pytest.raises(ValueError):
+        calculate_paired_product_bootstrap_ci(_make_paired_cohort(5), **kwargs)
+
+
+def test_bootstrap_rejects_boolean_or_negative_observation_counts():
+    with pytest.raises(Exception):
+        PairedProductObservation(
+            product_key="P_BOOL", baseline_actual_demand=10, baseline_abs_error=1,
+            candidate_actual_demand=10, candidate_abs_error=1, evaluated_observations=True,
+        )
+    with pytest.raises(Exception):
+        PairedProductObservation(
+            product_key="P_NEG", baseline_actual_demand=10, baseline_abs_error=1,
+            candidate_actual_demand=10, candidate_abs_error=1, evaluated_observations=1,
+            censored_observations=-1,
+        )
+
+
+def test_duplicate_product_keys_are_excluded_instead_of_overweighted():
+    duplicated = _make_paired_cohort(1)[0].model_copy(update={"product_key": "P_DUP"})
+    pairs = [duplicated, duplicated] + _make_paired_cohort(5)
+    report = calculate_paired_product_bootstrap_ci(pairs, num_replicates=100)
+    assert report.number_of_paired_products == 5
+    assert report.number_of_excluded_products == 2
+    assert report.exclusion_reasons["duplicate_product_key"] == 2
+
+
+def test_detailed_observations_validate_dates_counts_totals_and_signs():
+    good = PairedObservationDetail(
+        business_date="2023-01-01", actual_demand=10, baseline_prediction=12, candidate_prediction=11
+    )
+    base = _make_paired_cohort(5)
+    invalid = PairedProductObservation(
+        product_key="P_DETAILS", baseline_actual_demand=11, baseline_abs_error=2,
+        candidate_actual_demand=11, candidate_abs_error=1, evaluated_observations=1,
+        observation_details=[good],
+    )
+    report = calculate_paired_product_bootstrap_ci(base + [invalid], num_replicates=100)
+    assert report.number_of_paired_products == 5
+    assert report.exclusion_reasons["mismatched_detailed_actual_demand_total"] == 1
+
+    negative_detail = PairedObservationDetail(
+        business_date="2023-01-02", actual_demand=1, baseline_prediction=-1, candidate_prediction=1
+    )
+    negative = PairedProductObservation(
+        product_key="P_NEG_DETAIL", baseline_actual_demand=1, baseline_abs_error=2,
+        candidate_actual_demand=1, candidate_abs_error=0, evaluated_observations=1,
+        observation_details=[negative_detail],
+    )
+    report = calculate_paired_product_bootstrap_ci(base + [negative], num_replicates=100)
+    assert report.exclusion_reasons["non_finite_or_negative_observation_values_in_pair"] == 1
+
+
+def test_detailed_censored_and_evaluated_counts_must_reconcile():
+    details = [
+        PairedObservationDetail(
+            business_date="2023-01-01", actual_demand=10, baseline_prediction=12,
+            candidate_prediction=11, is_censored=False,
+        ),
+        PairedObservationDetail(
+            business_date="2023-01-02", actual_demand=20, baseline_prediction=25,
+            candidate_prediction=24, is_censored=True,
+        ),
+    ]
+    pair = PairedProductObservation(
+        product_key="P_CENSOR", baseline_actual_demand=10, baseline_abs_error=2,
+        candidate_actual_demand=10, candidate_abs_error=1, evaluated_observations=1,
+        censored_observations=0, observation_details=details,
+    )
+    report = calculate_paired_product_bootstrap_ci(_make_paired_cohort(5) + [pair], num_replicates=100)
+    assert report.exclusion_reasons["mismatched_observation_detail_count"] == 1
+
+
+def test_bootstrap_uses_requested_confidence_level_and_regression_significance():
+    report = calculate_paired_product_bootstrap_ci(
+        _make_paired_cohort(10, base_err_ratio=0.10, cand_err_ratio=0.25),
+        num_replicates=200, confidence_level=0.90,
+    )
+    assert report.confidence_level_pct == 90.0
+    assert "90% CI" in report.statistical_conclusion
+    assert "95% CI" not in report.statistical_conclusion
+    assert report.ci_upper_bound is not None and report.ci_upper_bound < 0
+    assert report.is_statistically_significant is True
+
+
+def test_bootstrap_percentile_uses_type_seven_linear_interpolation():
+    assert _linear_percentile([0.0, 10.0], 25.0) == 2.5
+
+
+def test_bootstrap_excludes_legacy_aggregate_only_pairs():
+    pairs = _make_paired_cohort(5)
+    legacy = pairs[0].model_copy(update={
+        "product_key": "LEGACY_NO_DETAILS",
+        "observation_details": [],
+    })
+    report = calculate_paired_product_bootstrap_ci(pairs[1:] + [legacy], num_replicates=100)
+    assert report.number_of_paired_products == 4
+    assert report.number_of_excluded_products == 1
+    assert report.exclusion_reasons == {"missing_observation_details": 1}
+
+
+def test_separately_supplied_model_details_must_have_same_dates_and_actuals():
+    baseline = [ModelObservationDetail(
+        business_date="2023-03-01", actual_demand=10, prediction=12,
+    )]
+    candidate_different_date = [ModelObservationDetail(
+        business_date="2023-03-02", actual_demand=10, prediction=11,
+    )]
+    date_mismatch = PairedProductObservation(
+        product_key="DATE_MISMATCH", baseline_actual_demand=10, baseline_abs_error=2,
+        candidate_actual_demand=10, candidate_abs_error=1, evaluated_observations=1,
+        baseline_observation_details=baseline,
+        candidate_observation_details=candidate_different_date,
+    )
+    base = _make_paired_cohort(5)
+    report = calculate_paired_product_bootstrap_ci(base + [date_mismatch], num_replicates=100)
+    assert report.exclusion_reasons["different_observation_dates_between_models"] == 1
+
+    candidate_different_actual = [ModelObservationDetail(
+        business_date="2023-03-01", actual_demand=11, prediction=12,
+    )]
+    actual_mismatch = date_mismatch.model_copy(update={
+        "product_key": "ACTUAL_MISMATCH",
+        "candidate_observation_details": candidate_different_actual,
+    })
+    report = calculate_paired_product_bootstrap_ci(base + [actual_mismatch], num_replicates=100)
+    assert report.exclusion_reasons["different_actual_demand_population"] == 1
+
+
+def test_bootstrap_rejects_mismatched_evaluated_and_censored_counts():
+    pair = PairedProductObservation(
+        product_key="COUNT_MISMATCH", baseline_actual_demand=10, baseline_abs_error=2,
+        candidate_actual_demand=10, candidate_abs_error=1, evaluated_observations=2,
+        censored_observations=0,
+        observation_details=[PairedObservationDetail(
+            business_date="2023-03-01", actual_demand=10,
+            baseline_prediction=12, candidate_prediction=11,
+        )],
+    )
+    report = calculate_paired_product_bootstrap_ci(
+        _make_paired_cohort(5) + [pair], num_replicates=100,
+    )
+    assert report.exclusion_reasons["mismatched_observation_detail_count"] == 1
+
+
+def test_bootstrap_rejects_mismatched_censored_count():
+    pair = PairedProductObservation(
+        product_key="CENSOR_COUNT_MISMATCH", baseline_actual_demand=10, baseline_abs_error=2,
+        candidate_actual_demand=10, candidate_abs_error=1, evaluated_observations=1,
+        censored_observations=1,
+        observation_details=[PairedObservationDetail(
+            business_date="2023-03-01", actual_demand=10,
+            baseline_prediction=12, candidate_prediction=11,
+        )],
+    )
+    report = calculate_paired_product_bootstrap_ci(
+        _make_paired_cohort(5) + [pair], num_replicates=100,
+    )
+    assert report.exclusion_reasons["mismatched_observation_detail_count"] == 1
+
+
+@pytest.mark.parametrize(("base_error", "candidate_error", "direction"), [
+    (1.0, 0.999, "improvement"),
+    (0.999, 1.0, "regression"),
+])
+def test_bootstrap_ci_retains_sign_when_bounds_are_below_two_decimal_precision(
+    base_error, candidate_error, direction,
+):
+    pairs = [
+        PairedProductObservation(
+            product_key=f"TINY_{index}",
+            baseline_actual_demand=100_000_000.0,
+            baseline_abs_error=base_error,
+            candidate_actual_demand=100_000_000.0,
+            candidate_abs_error=candidate_error,
+            evaluated_observations=1,
+            observation_details=_paired_details(
+                100_000_000.0, base_error, candidate_error, 1,
+            ),
+        ) for index in range(5)
+    ]
+    report = calculate_paired_product_bootstrap_ci(pairs, num_replicates=100)
+    assert report.ci_excludes_zero is True
+    assert report.is_statistically_significant is True
+    if direction == "improvement":
+        assert report.ci_lower_bound > 0
+        assert "Statistically significant improvement" in report.statistical_conclusion
+    else:
+        assert report.ci_upper_bound < 0
+        assert "Statistically significant regression" in report.statistical_conclusion
+    assert "0.00%" not in report.statistical_conclusion

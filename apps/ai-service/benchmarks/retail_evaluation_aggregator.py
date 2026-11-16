@@ -29,6 +29,16 @@ from app.services.dataset_preparation.qualification import ProductQualificationS
 from benchmarks.retail_backtest_engine import HoldoutFoldResult, ProductBacktestResult
 
 
+def _checked_fsum(values: Sequence[float], label: str) -> float:
+    try:
+        total = math.fsum(values)
+    except OverflowError as exc:
+        raise ValueError(f"{label} overflowed during aggregation.") from exc
+    if not math.isfinite(total):
+        raise ValueError(f"{label} overflowed during aggregation.")
+    return total
+
+
 class AggregateMetricBlock(BaseModel):
     """Statistical forecast accuracy metrics for an aggregated cohort or level."""
 
@@ -99,6 +109,30 @@ class MultiLevelEvaluationReport(BaseModel):
     comparison_vs_baseline: list[dict[str, Any]] = Field(default_factory=list)
 
 
+def _evaluation_population(holdout_fold: HoldoutFoldResult | None) -> list[tuple[str, float]]:
+    """Return validated, uncensored date/actual pairs; empty means detail is unusable."""
+    if holdout_fold is None or not holdout_fold.predictions:
+        return []
+    population: list[tuple[str, float]] = []
+    seen_dates: set[str] = set()
+    for point in holdout_fold.predictions:
+        if "actual" not in point or not isinstance(point.get("date"), str):
+            return []
+        if not isinstance(point.get("is_censored", False), bool):
+            return []
+        try:
+            actual = float(point["actual"])
+        except (TypeError, ValueError, OverflowError):
+            return []
+        business_date = point["date"]
+        if not math.isfinite(actual) or actual < 0 or business_date in seen_dates:
+            return []
+        seen_dates.add(business_date)
+        if not point.get("is_censored", False):
+            population.append((business_date, actual))
+    return population
+
+
 def compute_aggregate_metric_block(
     actuals: Sequence[float],
     predictions: Sequence[float],
@@ -117,8 +151,27 @@ def compute_aggregate_metric_block(
     """
     if len(actuals) != len(predictions):
         raise ValueError("actuals and predictions must have identical lengths.")
+    if isinstance(censored_count, bool) or not isinstance(censored_count, int) or censored_count < 0:
+        raise ValueError("censored_count must be a non-negative integer.")
 
-    evaluated_n = len(actuals)
+    normalized_actuals: list[float] = []
+    normalized_predictions: list[float] = []
+    for label, values, output in (
+        ("actuals", actuals, normalized_actuals),
+        ("predictions", predictions, normalized_predictions),
+    ):
+        for value in values:
+            if isinstance(value, bool):
+                raise ValueError(f"{label} must contain finite non-negative numbers.")
+            try:
+                number = float(value)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"{label} must contain finite non-negative numbers.") from exc
+            if not math.isfinite(number) or number < 0.0:
+                raise ValueError(f"{label} must contain finite non-negative numbers.")
+            output.append(number)
+
+    evaluated_n = len(normalized_actuals)
     total_n = evaluated_n + censored_count
     censoring_pct = round((censored_count / total_n) * 100.0, 2) if total_n > 0 else 0.0
 
@@ -130,21 +183,35 @@ def compute_aggregate_metric_block(
             censoring_percentage=censoring_pct,
         )
 
-    abs_errors = [abs(p - a) for a, p in zip(actuals, predictions)]
-    sq_errors = [(p - a) ** 2 for a, p in zip(actuals, predictions)]
-    total_abs_err = sum(abs_errors)
-    total_sq_err = sum(sq_errors)
-    actual_sum = sum(actuals)
-    pred_sum = sum(predictions)
+    abs_errors: list[float] = []
+    sq_errors: list[float] = []
+    for actual, prediction in zip(normalized_actuals, normalized_predictions):
+        error = prediction - actual
+        absolute_error = abs(error)
+        squared_error = error * error
+        if not math.isfinite(error) or not math.isfinite(absolute_error) or not math.isfinite(squared_error):
+            raise ValueError("metric calculation overflowed for finite demand inputs.")
+        abs_errors.append(absolute_error)
+        sq_errors.append(squared_error)
+
+    total_abs_err = _checked_fsum(abs_errors, "absolute error sum")
+    total_sq_err = _checked_fsum(sq_errors, "squared error sum")
+    actual_sum = _checked_fsum(normalized_actuals, "actual demand sum")
+    pred_sum = _checked_fsum(normalized_predictions, "predicted demand sum")
     signed_bias = pred_sum - actual_sum
     abs_bias = abs(signed_bias)
+    if not math.isfinite(signed_bias) or not math.isfinite(abs_bias):
+        raise ValueError("bias calculation overflowed for finite demand inputs.")
 
     mae = total_abs_err / evaluated_n
     rmse = math.sqrt(total_sq_err / evaluated_n)
 
     # Pooled WAPE: Undefined if total actual demand is zero
-    pooled_wape = (total_abs_err / actual_sum * 100.0) if actual_sum > 0 else None
+    actual_abs_sum = _checked_fsum([abs(a) for a in normalized_actuals], "absolute actual demand sum")
+    pooled_wape = (total_abs_err / actual_abs_sum * 100.0) if actual_abs_sum > 0 else None
     rel_bias = (signed_bias / actual_sum * 100.0) if actual_sum > 0 else None
+    if any(value is not None and not math.isfinite(value) for value in (mae, rmse, pooled_wape, rel_bias)):
+        raise ValueError("metric calculation produced a non-finite result.")
 
     return AggregateMetricBlock(
         total_observations=total_n,
@@ -179,6 +246,11 @@ class MultiLevelEvaluationEngine:
         demand_pattern: str = "standard",
     ) -> None:
         """Register a single product backtest result with metadata."""
+        if any(existing.product_key == result.product_key for existing in self.results):
+            raise ValueError(
+                "Duplicate product result; the evaluation engine accepts "
+                "one backtest result per product."
+            )
         self.results.append(result)
         self.product_metadata[result.product_key] = {
             "category": category,
@@ -251,7 +323,9 @@ class MultiLevelEvaluationEngine:
             )
 
         # 3. Pairwise comparison against baseline
-        comparison_rows = self._build_baseline_comparison(overall_items, baseline_items)
+        comparison_rows = self._build_baseline_comparison(
+            overall_items, baseline_items, baseline_model=baseline_model
+        )
 
         return MultiLevelEvaluationReport(
             total_products_evaluated=total_unique_products,
@@ -274,37 +348,54 @@ class MultiLevelEvaluationEngine:
 
             # Resolve model name
             if model_spec == "selected":
-                model_name = res.selected_model or res.fallback_model or "moving_average"
-                is_selected = True
+                model_name = res.selected_model or res.fallback_model or "selected"
+                is_selected = res.selection_status == "selected" and res.selected_model == model_name
             else:
                 model_name = model_spec
-                is_selected = (res.selected_model == model_spec)
+                is_selected = res.selection_status == "selected" and res.selected_model == model_spec
 
             is_eligible = (
                 res.qualification_summary.is_seasonally_eligible
                 if res.qualification_summary
                 else True
             )
-            is_fallback = (res.fallback_model == model_name)
+            is_fallback = (
+                res.selection_status != "selected"
+                and bool(res.fallback_model)
+                and res.fallback_model == model_name
+            )
             is_insufficient = (res.selection_status == "insufficient_evidence")
 
             holdout_fold = res.holdout_results.get(model_name)
-            is_attempted = True
-            is_failed = False
-            actuals: list[float] = []
-            predictions: list[float] = []
-            censored_count = 0
-
-            if holdout_fold:
-                is_failed = (holdout_fold.evaluation_status == "failed")
-                censored_count = holdout_fold.censored_observations_count
-                if holdout_fold.predictions and holdout_fold.evaluation_status == "evaluated":
-                    # Extract paired predictions from holdout result
-                    for p in holdout_fold.predictions:
-                        actuals.append(float(p.get("actual", 0.0) if "actual" in p else holdout_fold.actual_demand_sum / max(1, holdout_fold.evaluated_observations)))
-                        predictions.append(float(p.get("predictedQuantityFloat", 0.0)))
-            else:
-                is_failed = True
+            is_attempted = holdout_fold is not None
+            is_failed = bool(holdout_fold and holdout_fold.evaluation_status == "failed")
+            is_successful = bool(holdout_fold and holdout_fold.evaluation_status == "evaluated")
+            censored_count = holdout_fold.censored_observations_count if holdout_fold else 0
+            evaluated_obs = holdout_fold.evaluated_observations if holdout_fold else 0
+            total_obs = holdout_fold.total_horizon_observations if holdout_fold else 0
+            exact_errors_available = bool(
+                holdout_fold
+                and holdout_fold.evaluation_status == "evaluated"
+                and holdout_fold.absolute_error_sum is not None
+                and holdout_fold.squared_error_sum is not None
+                and math.isfinite(holdout_fold.absolute_error_sum)
+                and math.isfinite(holdout_fold.squared_error_sum)
+                and holdout_fold.absolute_error_sum >= 0
+                and holdout_fold.squared_error_sum >= 0
+                and evaluated_obs > 0
+                and total_obs == evaluated_obs + censored_count
+            )
+            evaluation_population = _evaluation_population(holdout_fold)
+            accuracy_total_obs = (
+                total_obs
+                if exact_errors_available
+                else total_obs
+                if holdout_fold
+                and holdout_fold.evaluation_status == "insufficient_observations"
+                and total_obs == censored_count
+                else 0
+            )
+            accuracy_censored_count = censored_count if accuracy_total_obs else 0
 
             items.append({
                 "product_key": res.product_key,
@@ -318,14 +409,24 @@ class MultiLevelEvaluationEngine:
                 "is_insufficient": is_insufficient,
                 "is_attempted": is_attempted,
                 "is_failed": is_failed,
+                "is_successful": is_successful,
+                "is_inconclusive": bool(
+                    holdout_fold
+                    and holdout_fold.evaluation_status == "insufficient_observations"
+                ),
                 "actual_demand_sum": holdout_fold.actual_demand_sum if holdout_fold else 0.0,
                 "predicted_demand_sum": holdout_fold.predicted_demand_sum if holdout_fold else 0.0,
+                "absolute_error_sum": holdout_fold.absolute_error_sum if exact_errors_available else None,
+                "squared_error_sum": holdout_fold.squared_error_sum if exact_errors_available else None,
                 "mae": holdout_fold.mae if holdout_fold else None,
                 "rmse": holdout_fold.rmse if holdout_fold else None,
                 "wape": holdout_fold.wape if holdout_fold else None,
-                "censored_count": censored_count,
-                "evaluated_obs": holdout_fold.evaluated_observations if holdout_fold else 0,
-                "total_obs": holdout_fold.total_horizon_observations if holdout_fold else res.horizon_days,
+                "censored_count": accuracy_censored_count,
+                "evaluated_obs": evaluated_obs if exact_errors_available else 0,
+                "total_obs": accuracy_total_obs,
+                "validation_start_date": holdout_fold.validation_start_date if holdout_fold else None,
+                "validation_end_date": holdout_fold.validation_end_date if holdout_fold else None,
+                "evaluation_population": evaluation_population,
             })
 
         return items
@@ -351,21 +452,21 @@ class MultiLevelEvaluationEngine:
         product_count = len(unique_pkeys)
 
         # Operational metrics
-        attempts = len(items)
+        attempts = sum(1 for it in items if it["is_attempted"])
         failures = sum(1 for it in items if it["is_failed"])
-        successes = attempts - failures
+        successes = sum(1 for it in items if it["is_successful"])
         eligible = sum(1 for it in items if it["is_eligible"])
-        ineligible = attempts - eligible
+        ineligible = product_count - eligible
         champions = sum(1 for it in items if it["is_selected"])
         fallbacks = sum(1 for it in items if it["is_fallback"])
         insufficient = sum(1 for it in items if it["is_insufficient"])
 
         success_rate = round((successes / attempts) * 100.0, 2) if attempts > 0 else 0.0
         failure_rate = round((failures / attempts) * 100.0, 2) if attempts > 0 else 0.0
-        eligibility_rate = round((eligible / attempts) * 100.0, 2) if attempts > 0 else 0.0
-        champ_rate = round((champions / attempts) * 100.0, 2) if attempts > 0 else 0.0
-        fallback_rate = round((fallbacks / attempts) * 100.0, 2) if attempts > 0 else 0.0
-        insufficient_rate = round((insufficient / attempts) * 100.0, 2) if attempts > 0 else 0.0
+        eligibility_rate = round((eligible / product_count) * 100.0, 2) if product_count > 0 else 0.0
+        champ_rate = round((champions / product_count) * 100.0, 2) if product_count > 0 else 0.0
+        fallback_rate = round((fallbacks / product_count) * 100.0, 2) if product_count > 0 else 0.0
+        insufficient_rate = round((insufficient / product_count) * 100.0, 2) if product_count > 0 else 0.0
 
         op_block = OperationalMetricBlock(
             total_evaluation_attempts=attempts,
@@ -385,7 +486,10 @@ class MultiLevelEvaluationEngine:
         )
 
         # Accuracy metrics pooled across all valid items
-        valid_items = [it for it in items if not it["is_failed"] and it["evaluated_obs"] > 0]
+        valid_items = [
+            it for it in items
+            if it["evaluated_obs"] > 0 and it["absolute_error_sum"] is not None
+        ]
         total_obs = sum(it["total_obs"] for it in items)
         evaluated_obs = sum(it["evaluated_obs"] for it in valid_items)
         censored_obs = sum(it["censored_count"] for it in items)
@@ -399,15 +503,11 @@ class MultiLevelEvaluationEngine:
                 censoring_percentage=censoring_pct,
             )
         else:
-            total_actual = sum(it["actual_demand_sum"] for it in valid_items)
-            total_pred = sum(it["predicted_demand_sum"] for it in valid_items)
+            total_actual = _checked_fsum([it["actual_demand_sum"] for it in valid_items], "pooled actual demand")
+            total_pred = _checked_fsum([it["predicted_demand_sum"] for it in valid_items], "pooled predicted demand")
             # Reconstruct error totals from available fold metrics
-            total_abs_err = sum(
-                (it["mae"] or 0.0) * it["evaluated_obs"] for it in valid_items
-            )
-            total_sq_err = sum(
-                ((it["rmse"] or 0.0) ** 2) * it["evaluated_obs"] for it in valid_items
-            )
+            total_abs_err = _checked_fsum([it["absolute_error_sum"] for it in valid_items], "pooled absolute error")
+            total_sq_err = _checked_fsum([it["squared_error_sum"] for it in valid_items], "pooled squared error")
             signed_bias = total_pred - total_actual
             abs_bias = abs(signed_bias)
 
@@ -415,6 +515,8 @@ class MultiLevelEvaluationEngine:
             rmse = math.sqrt(total_sq_err / evaluated_obs)
             pooled_wape = (total_abs_err / total_actual * 100.0) if total_actual > 0 else None
             rel_bias = (signed_bias / total_actual * 100.0) if total_actual > 0 else None
+            if any(value is not None and not math.isfinite(value) for value in (mae, rmse, pooled_wape, rel_bias)):
+                raise ValueError("pooled metric calculation produced a non-finite result.")
 
             acc_block = AggregateMetricBlock(
                 total_observations=total_obs,
@@ -447,18 +549,74 @@ class MultiLevelEvaluationEngine:
         self,
         target_items: list[dict[str, Any]],
         baseline_items: list[dict[str, Any]],
+        *,
+        baseline_model: str,
     ) -> list[dict[str, Any]]:
-        """Build comparative metric differentials vs Moving Average baseline."""
-        target_valid = [it for it in target_items if not it["is_failed"] and it["evaluated_obs"] > 0]
-        base_valid = [it for it in baseline_items if not it["is_failed"] and it["evaluated_obs"] > 0]
+        """Compare candidate and baseline only on verified paired holdout populations."""
+        target_by_product = {it["product_key"]: it for it in target_items}
+        baseline_by_product = {it["product_key"]: it for it in baseline_items}
+        paired: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        excluded: dict[str, int] = {}
+        for product_key in sorted(set(target_by_product) | set(baseline_by_product)):
+            target = target_by_product.get(product_key)
+            baseline = baseline_by_product.get(product_key)
+            reason = None
+            if target is None or baseline is None:
+                reason = "missing_model_record"
+            elif not target["is_attempted"] or not baseline["is_attempted"]:
+                reason = "evaluation_not_attempted"
+            elif target["is_failed"] or baseline["is_failed"]:
+                reason = "evaluation_failed"
+            elif target["evaluated_obs"] <= 0 or baseline["evaluated_obs"] <= 0:
+                reason = "zero_or_unavailable_evaluated_observations"
+            elif target["absolute_error_sum"] is None or baseline["absolute_error_sum"] is None:
+                reason = "exact_error_totals_unavailable"
+            elif (
+                target["horizon_days"] != baseline["horizon_days"]
+                or target["validation_start_date"] != baseline["validation_start_date"]
+                or target["validation_end_date"] != baseline["validation_end_date"]
+            ):
+                reason = "incompatible_holdout_period_or_horizon"
+            elif (
+                len(target["evaluation_population"]) != target["evaluated_obs"]
+                or len(baseline["evaluation_population"]) != baseline["evaluated_obs"]
+            ):
+                reason = "actual_population_details_unavailable"
+            elif len(target["evaluation_population"]) != len(baseline["evaluation_population"]):
+                reason = "different_actual_demand_population"
+            elif (
+                not math.isclose(
+                    sum(actual for _, actual in target["evaluation_population"]),
+                    target["actual_demand_sum"], rel_tol=0.0, abs_tol=1e-4,
+                )
+                or not math.isclose(
+                    sum(actual for _, actual in baseline["evaluation_population"]),
+                    baseline["actual_demand_sum"], rel_tol=0.0, abs_tol=1e-4,
+                )
+            ):
+                reason = "detailed_actual_demand_sum_mismatch"
+            elif any(
+                target_date != baseline_date
+                or not math.isclose(target_actual, baseline_actual, rel_tol=0.0, abs_tol=1e-4)
+                for (target_date, target_actual), (baseline_date, baseline_actual)
+                in zip(target["evaluation_population"], baseline["evaluation_population"])
+            ):
+                reason = "different_actual_demand_population"
+            elif target["evaluated_obs"] != baseline["evaluated_obs"]:
+                reason = "different_evaluated_observation_count"
+            if reason:
+                excluded[reason] = excluded.get(reason, 0) + 1
+            else:
+                paired.append((target, baseline))
 
-        target_actual = sum(it["actual_demand_sum"] for it in target_valid)
-        target_abs_err = sum((it["mae"] or 0.0) * it["evaluated_obs"] for it in target_valid)
+        target_actual = _checked_fsum([t["actual_demand_sum"] for t, _ in paired], "paired target actual demand")
+        baseline_actual = _checked_fsum([b["actual_demand_sum"] for _, b in paired], "paired baseline actual demand")
+        target_abs_err = _checked_fsum([t["absolute_error_sum"] for t, _ in paired], "paired target absolute error")
+        baseline_abs_err = _checked_fsum([b["absolute_error_sum"] for _, b in paired], "paired baseline absolute error")
         target_wape = (target_abs_err / target_actual * 100.0) if target_actual > 0 else None
-
-        base_actual = sum(it["actual_demand_sum"] for it in base_valid)
-        base_abs_err = sum((it["mae"] or 0.0) * it["evaluated_obs"] for it in base_valid)
-        base_wape = (base_abs_err / base_actual * 100.0) if base_actual > 0 else None
+        base_wape = (baseline_abs_err / baseline_actual * 100.0) if baseline_actual > 0 else None
+        if any(value is not None and not math.isfinite(value) for value in (target_wape, base_wape)):
+            raise ValueError("paired comparison produced a non-finite WAPE.")
 
         wape_improvement = None
         if base_wape is not None and target_wape is not None and base_wape > 0:
@@ -466,9 +624,12 @@ class MultiLevelEvaluationEngine:
 
         return [
             {
-                "baseline_model": "moving_average",
+                "baseline_model": baseline_model,
                 "baseline_pooled_wape": round(base_wape, 2) if base_wape is not None else None,
                 "target_pooled_wape": round(target_wape, 2) if target_wape is not None else None,
                 "wape_improvement_pct": wape_improvement,
+                "included_paired_products": len(paired),
+                "excluded_paired_products": sum(excluded.values()),
+                "exclusion_reasons": excluded,
             }
         ]

@@ -149,14 +149,39 @@ def evaluate_acceptance_gates(
             remediation_guidance="Retain baseline moving average as champion or investigate feature refinement.",
         )
 
-    # --- Gate 2: Paired Bootstrap 95% CI Excludes Zero in Positive Direction ---
+    # This gate was approved specifically at 95%; another level is inconclusive.
+    required_confidence_level = 95.0
+    reported_confidence_level = (
+        statistical_report.confidence_level_pct if statistical_report else None
+    )
+    confidence_label = (
+        f"{reported_confidence_level:g}%" if reported_confidence_level is not None else "unavailable"
+    )
+    gate_2_name = (
+        f"Gate 2: Bootstrap CI (requires 95%; report is {confidence_label})"
+        if reported_confidence_level is not None and reported_confidence_level != required_confidence_level
+        else "Gate 2: Bootstrap 95% Confidence Interval Excludes Zero"
+    )
     observed_ci_lower: float | None = None
     if statistical_report:
         observed_ci_lower = statistical_report.ci_lower_bound
 
-    if statistical_report is None or not statistical_report.is_ci_usable or observed_ci_lower is None:
+    if statistical_report is not None and reported_confidence_level != required_confidence_level:
         g2 = SingleGateResult(
-            gate_name="Gate 2: Bootstrap 95% Confidence Interval Excludes Zero",
+            gate_name=gate_2_name,
+            proposed_threshold=0.0,
+            is_business_approved=business_approvals_granted,
+            observed_value=observed_ci_lower,
+            status="INSUFFICIENT_EVIDENCE",
+            explanation=(
+                f"The supplied {confidence_label} confidence interval does not satisfy this gate's "
+                "required 95% confidence level."
+            ),
+            remediation_guidance="Recompute the paired bootstrap with confidence_level=0.95.",
+        )
+    elif statistical_report is None or not statistical_report.is_ci_usable or observed_ci_lower is None:
+        g2 = SingleGateResult(
+            gate_name=gate_2_name,
             proposed_threshold=0.0,
             is_business_approved=business_approvals_granted,
             observed_value=observed_ci_lower,
@@ -170,25 +195,25 @@ def evaluate_acceptance_gates(
         )
     elif statistical_report.ci_lower_bound is not None and statistical_report.ci_lower_bound > 0.0:
         g2 = SingleGateResult(
-            gate_name="Gate 2: Bootstrap 95% Confidence Interval Excludes Zero",
+            gate_name=gate_2_name,
             proposed_threshold=0.0,
             is_business_approved=business_approvals_granted,
             observed_value=statistical_report.ci_lower_bound,
             status="PASS",
             explanation=(
-                f"Two-sided 95% CI [{statistical_report.ci_lower_bound:.2f}%, {statistical_report.ci_upper_bound:.2f}%] "
+                f"Two-sided {confidence_label} CI [{statistical_report.ci_lower_bound:.17g}%, {statistical_report.ci_upper_bound:.17g}%] "
                 f"strictly excludes zero in the positive direction."
             ),
         )
     else:
         g2 = SingleGateResult(
-            gate_name="Gate 2: Bootstrap 95% Confidence Interval Excludes Zero",
+            gate_name=gate_2_name,
             proposed_threshold=0.0,
             is_business_approved=business_approvals_granted,
             observed_value=statistical_report.ci_lower_bound,
             status="FAIL",
             explanation=(
-                f"95% CI [{statistical_report.ci_lower_bound:.2f}%, {statistical_report.ci_upper_bound:.2f}%] "
+                f"{confidence_label} CI [{statistical_report.ci_lower_bound:.17g}%, {statistical_report.ci_upper_bound:.17g}%] "
                 f"fails to exclude zero or indicates significant regression."
             ),
             remediation_guidance="Candidate improvement cannot be distinguished from chance; do not claim superiority.",
