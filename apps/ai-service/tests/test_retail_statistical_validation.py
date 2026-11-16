@@ -1,0 +1,305 @@
+"""Comprehensive test suite for Statistical Confidence & Paired Product-Level Bootstrap (Task 9 Phase D)."""
+
+from __future__ import annotations
+
+import math
+import pytest
+
+from benchmarks.retail_statistical_validation import (
+    DEFAULT_BOOTSTRAP_REPLICATES,
+    DEFAULT_BOOTSTRAP_SEED,
+    BootstrapConfidenceIntervalReport,
+    PairedProductObservation,
+    calculate_paired_product_bootstrap_ci,
+)
+
+
+def _make_paired_cohort(
+    n_products: int,
+    base_actual: float = 100.0,
+    base_err_ratio: float = 0.20,  # 20% baseline WAPE
+    cand_err_ratio: float = 0.10,  # 10% candidate WAPE (improvement)
+) -> list[PairedProductObservation]:
+    """Helper to generate consistent paired product holdout observations."""
+    pairs = []
+    for i in range(n_products):
+        actual = base_actual + (i * 10.0)
+        base_err = actual * base_err_ratio
+        cand_err = actual * cand_err_ratio
+        pairs.append(
+            PairedProductObservation(
+                product_key=f"PROD_{i:04d}",
+                baseline_actual_demand=actual,
+                baseline_abs_error=base_err,
+                candidate_actual_demand=actual,
+                candidate_abs_error=cand_err,
+                evaluated_observations=14,
+            )
+        )
+    return pairs
+
+
+# 1. Candidate clearly better than baseline (CI excludes zero, significant positive improvement)
+def test_candidate_clearly_better_than_baseline():
+    # 20 products, baseline error = 25%, candidate error = 10% -> 15% absolute improvement
+    pairs = _make_paired_cohort(20, base_actual=100.0, base_err_ratio=0.25, cand_err_ratio=0.10)
+    rep: BootstrapConfidenceIntervalReport = calculate_paired_product_bootstrap_ci(
+        pairs,
+        num_replicates=500,
+        seed=1234,
+    )
+
+    assert rep.number_of_paired_products == 20
+    assert rep.number_of_excluded_products == 0
+    assert rep.baseline_pooled_wape == 25.0
+    assert rep.candidate_pooled_wape == 10.0
+    assert rep.absolute_wape_improvement == 15.0
+    assert rep.relative_wape_improvement_pct == 60.0
+    assert rep.ci_lower_bound is not None and rep.ci_upper_bound is not None
+    # Lower bound must be strictly greater than 0
+    assert rep.ci_lower_bound > 0.0
+    assert rep.ci_excludes_zero is True
+    assert rep.is_statistically_significant is True
+    assert "Statistically significant improvement" in rep.statistical_conclusion
+
+
+# 2. Candidate clearly worse than baseline (CI excludes zero on negative side)
+def test_candidate_clearly_worse_than_baseline():
+    # 20 products, baseline error = 10%, candidate error = 25% -> -15% improvement (regression)
+    pairs = _make_paired_cohort(20, base_actual=100.0, base_err_ratio=0.10, cand_err_ratio=0.25)
+    rep = calculate_paired_product_bootstrap_ci(pairs, num_replicates=500, seed=1234)
+
+    assert rep.absolute_wape_improvement == -15.0
+    assert rep.ci_upper_bound is not None
+    assert rep.ci_upper_bound < 0.0
+    assert rep.ci_excludes_zero is True
+    assert rep.is_statistically_significant is False
+    assert "Statistically significant regression" in rep.statistical_conclusion
+
+
+# 3. No measurable improvement / CI includes zero
+def test_candidate_no_measurable_difference_ci_includes_zero():
+    # 20 products with near-identical performance (half slightly better, half slightly worse)
+    pairs = []
+    for i in range(20):
+        actual = 100.0 + i * 5.0
+        if i % 2 == 0:
+            b_err, c_err = actual * 0.15, actual * 0.14
+        else:
+            b_err, c_err = actual * 0.14, actual * 0.15
+        pairs.append(
+            PairedProductObservation(
+                product_key=f"PROD_{i:04d}",
+                baseline_actual_demand=actual,
+                baseline_abs_error=b_err,
+                candidate_actual_demand=actual,
+                candidate_abs_error=c_err,
+                evaluated_observations=7,
+            )
+        )
+
+    rep = calculate_paired_product_bootstrap_ci(pairs, num_replicates=500, seed=1234)
+    assert rep.ci_lower_bound is not None and rep.ci_upper_bound is not None
+    # CI spans across zero
+    assert rep.ci_lower_bound <= 0.0 <= rep.ci_upper_bound
+    assert rep.ci_excludes_zero is False
+    assert rep.is_statistically_significant is False
+    assert "No statistically significant difference" in rep.statistical_conclusion
+
+
+# 4. Insufficient product sample size (< min_products = 5)
+def test_insufficient_product_sample_size():
+    # Only 3 products (< 5)
+    pairs = _make_paired_cohort(3)
+    rep = calculate_paired_product_bootstrap_ci(pairs, min_products=5)
+
+    assert rep.number_of_paired_products == 3
+    assert rep.bootstrap_replicates_valid == 0
+    assert "Insufficient sample size" in rep.statistical_conclusion
+    assert rep.insufficient_evidence_reason is not None
+    assert "less than minimum required (5)" in rep.insufficient_evidence_reason
+
+
+# 5. Zero total actual demand handling
+def test_zero_total_actual_demand():
+    pairs = [
+        PairedProductObservation(
+            product_key="P_ZERO_1",
+            baseline_actual_demand=0.0,
+            baseline_abs_error=5.0,
+            candidate_actual_demand=0.0,
+            candidate_abs_error=4.0,
+            evaluated_observations=7,
+        )
+        for _ in range(10)
+    ]
+    rep = calculate_paired_product_bootstrap_ci(pairs)
+    assert rep.baseline_pooled_wape is None
+    assert rep.candidate_pooled_wape is None
+    assert rep.absolute_wape_improvement is None
+    assert "Total actual demand is zero" in rep.statistical_conclusion
+
+
+# 6. Exclusion tracking: unmatched or divergent actual demand between models
+def test_exclusion_tracking_divergent_demand():
+    pairs = _make_paired_cohort(10)
+    # Tamper with product 0 so actual demand diverges
+    pairs.append(
+        PairedProductObservation(
+            product_key="P_DIVERGENT",
+            baseline_actual_demand=100.0,
+            baseline_abs_error=10.0,
+            candidate_actual_demand=120.0,  # Divergent!
+            candidate_abs_error=10.0,
+            evaluated_observations=7,
+        )
+    )
+    # Add non-finite product
+    pairs.append(
+        PairedProductObservation(
+            product_key="P_NAN",
+            baseline_actual_demand=100.0,
+            baseline_abs_error=float("nan"),  # NaN error!
+            candidate_actual_demand=100.0,
+            candidate_abs_error=10.0,
+            evaluated_observations=7,
+        )
+    )
+
+    rep = calculate_paired_product_bootstrap_ci(pairs)
+    assert rep.number_of_paired_products == 10
+    assert rep.number_of_excluded_products == 2
+    assert "divergent_actual_demand_between_models" in rep.exclusion_reasons
+    assert "non_finite_or_negative_metric_values" in rep.exclusion_reasons
+
+
+# 7. Identical model predictions (improvement = 0 everywhere)
+def test_identical_model_predictions():
+    pairs = [
+        PairedProductObservation(
+            product_key=f"P_{i}",
+            baseline_actual_demand=100.0,
+            baseline_abs_error=15.0,
+            candidate_actual_demand=100.0,
+            candidate_abs_error=15.0,
+            evaluated_observations=7,
+        )
+        for i in range(10)
+    ]
+    rep = calculate_paired_product_bootstrap_ci(pairs, num_replicates=500, seed=7308)
+    assert rep.absolute_wape_improvement == 0.0
+    assert rep.ci_lower_bound == 0.0
+    assert rep.ci_upper_bound == 0.0
+    assert rep.ci_excludes_zero is False
+    assert rep.is_statistically_significant is False
+
+
+# 8. Deterministic reproducibility with identical seed
+def test_deterministic_reproducibility():
+    pairs = _make_paired_cohort(15, base_err_ratio=0.20, cand_err_ratio=0.15)
+    rep1 = calculate_paired_product_bootstrap_ci(pairs, num_replicates=500, seed=9999)
+    rep2 = calculate_paired_product_bootstrap_ci(pairs, num_replicates=500, seed=9999)
+
+    assert rep1.ci_lower_bound == rep2.ci_lower_bound
+    assert rep1.ci_upper_bound == rep2.ci_upper_bound
+    assert rep1.absolute_wape_improvement == rep2.absolute_wape_improvement
+
+
+# 9. Privacy check: Ensure aggregate statistical report contains zero raw product keys
+def test_privacy_report_no_raw_product_keys():
+    pairs = [
+        PairedProductObservation(
+            product_key=f"SECRET_RETAIL_UUID_{i:04d}",
+            baseline_actual_demand=100.0,
+            baseline_abs_error=20.0,
+            candidate_actual_demand=100.0,
+            candidate_abs_error=15.0,
+            evaluated_observations=14,
+        )
+        for i in range(10)
+    ]
+    rep = calculate_paired_product_bootstrap_ci(pairs, num_replicates=200)
+    dump_str = str(rep.model_dump())
+    assert "SECRET_RETAIL_UUID" not in dump_str
+    assert rep.number_of_paired_products == 10
+
+
+
+# 10. Observation alignment & date mismatch exclusion test
+def test_observation_alignment_and_date_mismatch():
+    from benchmarks.retail_statistical_validation import PairedObservationDetail
+
+    # Product 1: Correctly aligned details across 3 dates
+    details_valid = [
+        PairedObservationDetail(business_date="2023-01-01", actual_demand=10.0, baseline_prediction=12.0, candidate_prediction=11.0),
+        PairedObservationDetail(business_date="2023-01-02", actual_demand=20.0, baseline_prediction=22.0, candidate_prediction=21.0),
+        PairedObservationDetail(business_date="2023-01-03", actual_demand=30.0, baseline_prediction=32.0, candidate_prediction=31.0),
+    ]
+    p_valid = PairedProductObservation(
+        product_key="P_ALIGNED",
+        baseline_actual_demand=60.0,
+        baseline_abs_error=6.0,
+        candidate_actual_demand=60.0,
+        candidate_abs_error=3.0,
+        evaluated_observations=3,
+        observation_details=details_valid,
+    )
+
+    # Product 2: Duplicate dates in observation details
+    details_duplicate_dates = [
+        PairedObservationDetail(business_date="2023-01-01", actual_demand=10.0, baseline_prediction=12.0, candidate_prediction=11.0),
+        PairedObservationDetail(business_date="2023-01-01", actual_demand=10.0, baseline_prediction=12.0, candidate_prediction=11.0),  # Duplicate!
+    ]
+    p_duplicate = PairedProductObservation(
+        product_key="P_DUP",
+        baseline_actual_demand=20.0,
+        baseline_abs_error=4.0,
+        candidate_actual_demand=20.0,
+        candidate_abs_error=2.0,
+        evaluated_observations=2,
+        observation_details=details_duplicate_dates,
+    )
+
+    # Product 3: Non-finite observation value
+    details_non_finite = [
+        PairedObservationDetail(business_date="2023-01-01", actual_demand=float("nan"), baseline_prediction=12.0, candidate_prediction=11.0),
+    ]
+    p_nan = PairedProductObservation(
+        product_key="P_NAN_DET",
+        baseline_actual_demand=10.0,
+        baseline_abs_error=2.0,
+        candidate_actual_demand=10.0,
+        candidate_abs_error=1.0,
+        evaluated_observations=1,
+        observation_details=details_non_finite,
+    )
+
+    # Add 5 valid products to satisfy minimum sample size
+    cohort = [p_valid] + _make_paired_cohort(5) + [p_duplicate, p_nan]
+    rep = calculate_paired_product_bootstrap_ci(cohort, num_replicates=200)
+
+    assert rep.number_of_paired_products == 6
+    assert rep.number_of_excluded_products == 2
+    assert "duplicate_observation_dates_in_pair" in rep.exclusion_reasons
+    assert "non_finite_observation_values_in_pair" in rep.exclusion_reasons
+
+
+# 11. Zero-demand replicate tracking and >50% invalid replicates test
+def test_zero_demand_replicates_tracking_and_excessive_inconclusive():
+    # Construct a cohort where 4 out of 5 products have 0 actual demand, and only 1 has demand
+    # Resampling will produce many bootstrap replicates with ONLY zero-demand products
+    pairs = [
+        PairedProductObservation(product_key="P_ZERO_1", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7),
+        PairedProductObservation(product_key="P_ZERO_2", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7),
+        PairedProductObservation(product_key="P_ZERO_3", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7),
+        PairedProductObservation(product_key="P_ZERO_4", baseline_actual_demand=0.0, baseline_abs_error=2.0, candidate_actual_demand=0.0, candidate_abs_error=1.0, evaluated_observations=7),
+        PairedProductObservation(product_key="P_POS_1", baseline_actual_demand=50.0, baseline_abs_error=5.0, candidate_actual_demand=50.0, candidate_abs_error=4.0, evaluated_observations=7),
+    ]
+
+    # Probability of drawing ALL zero-demand products in a sample of 5: (4/5)^5 = 0.32768 (~33%)
+    rep = calculate_paired_product_bootstrap_ci(pairs, num_replicates=1000, seed=7308)
+    assert rep.zero_demand_replicates_skipped > 0
+    assert rep.bootstrap_replicates_valid < 1000
+    assert rep.valid_replicate_pct == round((rep.bootstrap_replicates_valid / 1000) * 100.0, 2)
+    # The report must explicitly document the methodological note
+    assert any("temporal autocorrelation" in note for note in rep.methodological_notes)
