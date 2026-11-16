@@ -484,6 +484,30 @@ export const saleItems = pgTable(
 export type SaleItem = typeof saleItems.$inferSelect;
 export type NewSaleItem = typeof saleItems.$inferInsert;
 
+// Optional HTTP retry protection for checkout. A key is scoped to one tenant,
+// and its transaction is linked after all stock and sale writes succeed.
+export const saleIdempotencyKeys = pgTable(
+  'sale_idempotency_keys',
+  {
+    id: uuid('id').primaryKey().default(uuidDefault()),
+    organizationId: uuid('organization_id').notNull().references(() => organizations.id, { onDelete: 'cascade' }),
+    key: varchar('idempotency_key', { length: 128 }).notNull(),
+    requestHash: varchar('request_hash', { length: 64 }).notNull(),
+    transactionId: uuid('transaction_id'),
+    createdAt: timestamp('created_at').notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    uniqueIndex('sale_idempotency_org_key_unique').on(table.organizationId, table.key),
+    foreignKey({
+      columns: [table.organizationId, table.transactionId],
+      foreignColumns: [saleTransactions.organizationId, saleTransactions.id],
+      name: 'sale_idempotency_org_transaction_fk',
+    }).onDelete('restrict'),
+    check('sale_idempotency_key_nonempty', sql`length(trim(${table.key})) > 0`),
+  ]
+);
+export type SaleIdempotencyKey = typeof saleIdempotencyKeys.$inferSelect;
+
 // -----------------------------------------------------------
 // Returns
 // -----------------------------------------------------------

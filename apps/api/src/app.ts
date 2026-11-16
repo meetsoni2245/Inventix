@@ -5,10 +5,13 @@ import { createApp } from './app-factory';
 
 const loadModule = createRequire(__filename);
 
-const routeModule =
-  getDatabaseDriver(env.DATABASE_URL) === 'postgres'
-    ? loadModule('./routes/postgres')
-    : loadModule('./routes');
+if (getDatabaseDriver(env.DATABASE_URL) !== 'postgres') {
+  throw new Error(
+    'The API runtime requires a PostgreSQL DATABASE_URL. SQLite remains available only to legacy modules and tests.'
+  );
+}
+
+const routeModule = loadModule('./routes/postgres');
 
 const app = createApp({
   apiRouter: routeModule.default,

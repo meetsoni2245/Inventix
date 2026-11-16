@@ -29,6 +29,12 @@ export function createOrganizationOnboardingRouter(service: OrganizationOnboardi
       res.status(401).json({ error: { message: 'Authentication required' } });
       return;
     }
+    // Tenant creation is a privileged bootstrap operation. The role comes from
+    // the authenticated database record, never from the submitted body or JWT.
+    if (actor.user.role !== 'admin') {
+      res.status(404).json({ error: { message: 'Not found' } });
+      return;
+    }
 
     try {
       res.status(201).json(await service.create(actor.user.id, req.body));

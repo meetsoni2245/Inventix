@@ -1,17 +1,22 @@
 # Initial administrator provisioning
 
-Public registration creates a `user` account and cannot assign an administrative role. There is no public admin-registration route and no built-in admin credential.
+The PostgreSQL Docker demonstration can create its first administrator on API startup.
+Set both `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in the ignored root
+`.env` before the first `docker compose up`. Use a unique email and a strong password
+(at least 12 characters). These values are passed only to the API container; they are
+not logged or exposed to the browser.
 
-1. Register the intended operator's account through the normal registration flow and verify their identity through the organization's approved out-of-band process.
-2. Obtain and independently verify the account's stable user ID. Run the command from a trusted operator environment with access to the intended API database:
+After PostgreSQL migrations complete, the API creates an active global administrator
+only when the email is unused. If it already exists as an active administrator, startup
+does nothing. If an account with that email exists but is not an active administrator,
+startup fails without changing the account. The password is hashed before storage.
+Remove both bootstrap values from `.env` after the first successful startup. If they
+remain, subsequent starts verify the existing admin and never reset its password.
 
-   ```text
-   npm run db:provision-admin --workspace=apps/api -- operator@example.com <confirmed-account-id> --confirm
-   ```
+Sign in with the configured email and password, then create the demonstration
+organization through the organization onboarding API. This creates the initial Owner
+membership; a global administrator does not automatically receive organization access.
 
-3. The command requires exactly one case-insensitive email match, the matching account ID, and the explicit `--confirm` flag. It refuses ambiguous matches and mismatched IDs. It changes only that account's role, never its password, and prints a structured `admin_account_provisioned` event containing the account ID, email, and timestamp.
-4. Retain the command output in the organization's access-controlled operational audit logs. Do not put passwords or JWT secrets on the command line or in the audit record.
-
-The command is an operational privilege boundary: only trusted operators with access to the database and deployment environment should be able to invoke it. Configure a production `JWT_SECRET` of at least 32 characters before running administrative API operations.
-
-The API deliberately does not delete administrator accounts, including the final administrator, to prevent accidental lockout. Administrator removal or demotion needs a separate controlled procedure that verifies another usable administrator exists; it is not exposed through normal profile updates or deletion endpoints.
+The `apps/api/scripts/provision-admin.ts` command is retained for the legacy SQLite
+repository and must not be used against the PostgreSQL deployment. The PostgreSQL Docker
+bootstrap is the supported demonstration provisioning path.

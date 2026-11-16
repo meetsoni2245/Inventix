@@ -243,68 +243,134 @@ CREATE TABLE "replenishments" (
 	"updated_at" timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE "organization_memberships" ADD CONSTRAINT "organization_memberships_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "organization_memberships" ADD CONSTRAINT "organization_memberships_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "locations" ADD CONSTRAINT "locations_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_target_membership_id_organization_memberships_id_fk" FOREIGN KEY ("organization_id", "target_membership_id") REFERENCES "public"."organization_memberships"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "products" ADD CONSTRAINT "products_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "inventory" ADD CONSTRAINT "inventory_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "inventory" ADD CONSTRAINT "inventory_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "inventory" ADD CONSTRAINT "inventory_org_location_fk" FOREIGN KEY ("organization_id", "location_id") REFERENCES "public"."locations"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "suppliers" ADD CONSTRAINT "suppliers_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_orders" ADD CONSTRAINT "purchase_orders_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_orders" ADD CONSTRAINT "purchase_orders_org_supplier_fk" FOREIGN KEY ("organization_id", "supplier_id") REFERENCES "public"."suppliers"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_orders" ADD CONSTRAINT "purchase_orders_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_items" ADD CONSTRAINT "purchase_order_items_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_items" ADD CONSTRAINT "po_items_org_po_fk" FOREIGN KEY ("organization_id", "purchase_order_id") REFERENCES "public"."purchase_orders"("organization_id", "id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_items" ADD CONSTRAINT "po_items_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_receipts" ADD CONSTRAINT "purchase_order_receipts_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_receipts" ADD CONSTRAINT "purchase_order_receipts_received_by_user_id_users_id_fk" FOREIGN KEY ("received_by_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_receipts" ADD CONSTRAINT "po_receipts_org_po_fk" FOREIGN KEY ("organization_id", "purchase_order_id") REFERENCES "public"."purchase_orders"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_receipts" ADD CONSTRAINT "po_receipts_org_location_fk" FOREIGN KEY ("organization_id", "location_id") REFERENCES "public"."locations"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_receipt_items" ADD CONSTRAINT "purchase_order_receipt_items_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_receipt_items" ADD CONSTRAINT "po_receipt_items_org_receipt_fk" FOREIGN KEY ("organization_id", "receipt_id") REFERENCES "public"."purchase_order_receipts"("organization_id", "id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "purchase_order_receipt_items" ADD CONSTRAINT "po_receipt_items_org_item_fk" FOREIGN KEY ("organization_id", "purchase_order_item_id") REFERENCES "public"."purchase_order_items"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "sale_transactions" ADD CONSTRAINT "sale_transactions_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "sale_items" ADD CONSTRAINT "sale_items_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "sale_items" ADD CONSTRAINT "sale_items_org_tx_fk" FOREIGN KEY ("organization_id", "transaction_id") REFERENCES "public"."sale_transactions"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "sale_items" ADD CONSTRAINT "sale_items_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "returns" ADD CONSTRAINT "returns_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "returns" ADD CONSTRAINT "returns_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "stock_events" ADD CONSTRAINT "stock_events_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "stock_events" ADD CONSTRAINT "stock_events_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "forecasts" ADD CONSTRAINT "forecasts_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "forecasts" ADD CONSTRAINT "forecasts_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "replenishments" ADD CONSTRAINT "replenishments_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "replenishments" ADD CONSTRAINT "replenishments_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "users_email_unique" ON "users" USING btree ("email");--> statement-breakpoint
-CREATE INDEX "locations_organization_id_idx" ON "locations" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "organization_audit_events_org_created_idx" ON "organization_audit_events" USING btree ("organization_id","created_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "organization_memberships_active_unique" ON "organization_memberships" USING btree ("organization_id","user_id") WHERE "organization_memberships"."status" = 'active';--> statement-breakpoint
-CREATE INDEX "organization_memberships_user_status_idx" ON "organization_memberships" USING btree ("user_id","status");--> statement-breakpoint
-CREATE UNIQUE INDEX "organization_memberships_org_id_unique" ON "organization_memberships" USING btree ("organization_id","id");--> statement-breakpoint
-CREATE INDEX "products_organization_id_idx" ON "products" USING btree ("organization_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "products_sku_org_unique" ON "products" USING btree ("organization_id","sku");--> statement-breakpoint
-CREATE UNIQUE INDEX "products_barcode_org_unique" ON "products" USING btree ("organization_id","barcode");--> statement-breakpoint
-CREATE UNIQUE INDEX "products_org_id_unique" ON "products" USING btree ("organization_id","id");--> statement-breakpoint
-CREATE UNIQUE INDEX "inventory_org_product_unique" ON "inventory" USING btree ("organization_id","product_id");--> statement-breakpoint
-CREATE INDEX "suppliers_organization_id_idx" ON "suppliers" USING btree ("organization_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "suppliers_org_id_unique" ON "suppliers" USING btree ("organization_id","id");--> statement-breakpoint
-CREATE INDEX "purchase_orders_organization_id_idx" ON "purchase_orders" USING btree ("organization_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "purchase_orders_org_po_number_unique" ON "purchase_orders" USING btree ("organization_id","po_number");--> statement-breakpoint
-CREATE UNIQUE INDEX "purchase_orders_org_id_unique" ON "purchase_orders" USING btree ("organization_id","id");--> statement-breakpoint
-CREATE UNIQUE INDEX "po_items_org_id_unique" ON "purchase_order_items" USING btree ("organization_id","id");--> statement-breakpoint
-CREATE UNIQUE INDEX "po_receipts_org_id_unique" ON "purchase_order_receipts" USING btree ("organization_id","id");--> statement-breakpoint
-CREATE INDEX "sale_transactions_org_created_idx" ON "sale_transactions" USING btree ("organization_id","created_at");--> statement-breakpoint
-CREATE UNIQUE INDEX "sale_transactions_org_id_unique" ON "sale_transactions" USING btree ("organization_id","id");--> statement-breakpoint
-CREATE INDEX "sale_items_transaction_id_idx" ON "sale_items" USING btree ("transaction_id");--> statement-breakpoint
-CREATE INDEX "sale_items_product_id_idx" ON "sale_items" USING btree ("product_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "sale_items_org_prod_id_unique" ON "sale_items" USING btree ("organization_id","product_id","id");--> statement-breakpoint
-CREATE INDEX "returns_organization_id_idx" ON "returns" USING btree ("organization_id");--> statement-breakpoint
-CREATE INDEX "returns_product_id_idx" ON "returns" USING btree ("product_id");--> statement-breakpoint
-CREATE INDEX "stock_events_org_product_idx" ON "stock_events" USING btree ("organization_id","product_id");--> statement-breakpoint
-CREATE INDEX "forecasts_org_product_idx" ON "forecasts" USING btree ("organization_id","product_id");--> statement-breakpoint
-CREATE UNIQUE INDEX "replenishments_org_prod_pending_unique" ON "replenishments" USING btree ("organization_id","product_id") WHERE "replenishments"."status" = 'pending';--> statement-breakpoint
+CREATE UNIQUE INDEX "organization_memberships_org_id_unique" ON "organization_memberships" USING btree ("organization_id","id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "users_email_unique" ON "users" USING btree ("email");
+--> statement-breakpoint
+CREATE INDEX "locations_organization_id_idx" ON "locations" USING btree ("organization_id");
+CREATE UNIQUE INDEX "locations_org_id_unique"
+ON "locations" USING btree ("organization_id", "id");
+--> statement-breakpoint
+CREATE INDEX "organization_audit_events_org_created_idx" ON "organization_audit_events" USING btree ("organization_id","created_at");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "organization_memberships_active_unique" ON "organization_memberships" USING btree ("organization_id","user_id") WHERE "organization_memberships"."status" = 'active';
+--> statement-breakpoint
+CREATE INDEX "organization_memberships_user_status_idx" ON "organization_memberships" USING btree ("user_id","status");
+--> statement-breakpoint
+CREATE INDEX "products_organization_id_idx" ON "products" USING btree ("organization_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "products_sku_org_unique" ON "products" USING btree ("organization_id","sku");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "products_barcode_org_unique" ON "products" USING btree ("organization_id","barcode");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "products_org_id_unique" ON "products" USING btree ("organization_id","id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "inventory_org_product_unique" ON "inventory" USING btree ("organization_id","product_id");
+--> statement-breakpoint
+CREATE INDEX "suppliers_organization_id_idx" ON "suppliers" USING btree ("organization_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "suppliers_org_id_unique" ON "suppliers" USING btree ("organization_id","id");
+--> statement-breakpoint
+CREATE INDEX "purchase_orders_organization_id_idx" ON "purchase_orders" USING btree ("organization_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "purchase_orders_org_po_number_unique" ON "purchase_orders" USING btree ("organization_id","po_number");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "purchase_orders_org_id_unique" ON "purchase_orders" USING btree ("organization_id","id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "po_items_org_id_unique" ON "purchase_order_items" USING btree ("organization_id","id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "po_receipts_org_id_unique" ON "purchase_order_receipts" USING btree ("organization_id","id");
+--> statement-breakpoint
+CREATE INDEX "sale_transactions_org_created_idx" ON "sale_transactions" USING btree ("organization_id","created_at");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "sale_transactions_org_id_unique" ON "sale_transactions" USING btree ("organization_id","id");
+--> statement-breakpoint
+CREATE INDEX "sale_items_transaction_id_idx" ON "sale_items" USING btree ("transaction_id");
+--> statement-breakpoint
+CREATE INDEX "sale_items_product_id_idx" ON "sale_items" USING btree ("product_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "sale_items_org_prod_id_unique" ON "sale_items" USING btree ("organization_id","product_id","id");
+--> statement-breakpoint
+CREATE INDEX "returns_organization_id_idx" ON "returns" USING btree ("organization_id");
+--> statement-breakpoint
+CREATE INDEX "returns_product_id_idx" ON "returns" USING btree ("product_id");
+--> statement-breakpoint
+CREATE INDEX "stock_events_org_product_idx" ON "stock_events" USING btree ("organization_id","product_id");
+--> statement-breakpoint
+CREATE INDEX "forecasts_org_product_idx" ON "forecasts" USING btree ("organization_id","product_id");
+--> statement-breakpoint
+CREATE UNIQUE INDEX "replenishments_org_prod_pending_unique" ON "replenishments" USING btree ("organization_id","product_id") WHERE "replenishments"."status" = 'pending';
+--> statement-breakpoint
 CREATE INDEX "replenishments_org_product_idx" ON "replenishments" USING btree ("organization_id","product_id");
+--> statement-breakpoint
+ALTER TABLE "organization_memberships" ADD CONSTRAINT "organization_memberships_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "organization_memberships" ADD CONSTRAINT "organization_memberships_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "locations" ADD CONSTRAINT "locations_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_target_membership_id_organization_memberships_id_fk" FOREIGN KEY ("organization_id", "target_membership_id") REFERENCES "public"."organization_memberships"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "products" ADD CONSTRAINT "products_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "inventory" ADD CONSTRAINT "inventory_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE cascade ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "inventory" ADD CONSTRAINT "inventory_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "inventory" ADD CONSTRAINT "inventory_org_location_fk" FOREIGN KEY ("organization_id", "location_id") REFERENCES "public"."locations"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "suppliers" ADD CONSTRAINT "suppliers_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_orders" ADD CONSTRAINT "purchase_orders_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_orders" ADD CONSTRAINT "purchase_orders_org_supplier_fk" FOREIGN KEY ("organization_id", "supplier_id") REFERENCES "public"."suppliers"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_orders" ADD CONSTRAINT "purchase_orders_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_items" ADD CONSTRAINT "purchase_order_items_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_items" ADD CONSTRAINT "po_items_org_po_fk" FOREIGN KEY ("organization_id", "purchase_order_id") REFERENCES "public"."purchase_orders"("organization_id", "id") ON DELETE cascade ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_items" ADD CONSTRAINT "po_items_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_receipts" ADD CONSTRAINT "purchase_order_receipts_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_receipts" ADD CONSTRAINT "purchase_order_receipts_received_by_user_id_users_id_fk" FOREIGN KEY ("received_by_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_receipts" ADD CONSTRAINT "po_receipts_org_po_fk" FOREIGN KEY ("organization_id", "purchase_order_id") REFERENCES "public"."purchase_orders"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_receipts" ADD CONSTRAINT "po_receipts_org_location_fk" FOREIGN KEY ("organization_id", "location_id") REFERENCES "public"."locations"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_receipt_items" ADD CONSTRAINT "purchase_order_receipt_items_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_receipt_items" ADD CONSTRAINT "po_receipt_items_org_receipt_fk" FOREIGN KEY ("organization_id", "receipt_id") REFERENCES "public"."purchase_order_receipts"("organization_id", "id") ON DELETE cascade ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "purchase_order_receipt_items" ADD CONSTRAINT "po_receipt_items_org_item_fk" FOREIGN KEY ("organization_id", "purchase_order_item_id") REFERENCES "public"."purchase_order_items"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "sale_transactions" ADD CONSTRAINT "sale_transactions_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "sale_items" ADD CONSTRAINT "sale_items_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "sale_items" ADD CONSTRAINT "sale_items_org_tx_fk" FOREIGN KEY ("organization_id", "transaction_id") REFERENCES "public"."sale_transactions"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "sale_items" ADD CONSTRAINT "sale_items_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "returns" ADD CONSTRAINT "returns_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "returns" ADD CONSTRAINT "returns_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "stock_events" ADD CONSTRAINT "stock_events_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "stock_events" ADD CONSTRAINT "stock_events_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "forecasts" ADD CONSTRAINT "forecasts_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "forecasts" ADD CONSTRAINT "forecasts_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "replenishments" ADD CONSTRAINT "replenishments_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "replenishments" ADD CONSTRAINT "replenishments_org_product_fk" FOREIGN KEY ("organization_id", "product_id") REFERENCES "public"."products"("organization_id", "id") ON DELETE restrict ON UPDATE no action;

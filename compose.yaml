@@ -1,4 +1,22 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - internal-net
+
   ai-service:
     build:
       context: .
@@ -28,15 +46,19 @@ services:
     container_name: inventix-api
     restart: unless-stopped
     depends_on:
+      postgres:
+        condition: service_healthy
       ai-service:
         condition: service_healthy
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - DATABASE_URL=/app/database/inventix.db
-      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost:80}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      - CORS_ORIGIN=${CORS_ORIGIN:-http://localhost}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET must be provided and contain at least 32 characters in production}
+      - BOOTSTRAP_ADMIN_EMAIL=${BOOTSTRAP_ADMIN_EMAIL:-}
+      - BOOTSTRAP_ADMIN_PASSWORD=${BOOTSTRAP_ADMIN_PASSWORD:-}
       - AI_SERVICE_JWT_SECRET_FILE=/run/secrets/ai_service_jwt_secret
       - AI_SERVICE_JWT_ISSUER=${AI_SERVICE_JWT_ISSUER:-inventix-api}
       - AI_SERVICE_JWT_AUDIENCE=${AI_SERVICE_JWT_AUDIENCE:-inventix-ai-service}
@@ -47,9 +69,6 @@ services:
       - AI_USER_REQUESTS_PER_WINDOW=${AI_USER_REQUESTS_PER_WINDOW:-30}
       - AI_ORGANIZATION_REQUESTS_PER_WINDOW=${AI_ORGANIZATION_REQUESTS_PER_WINDOW:-120}
       - AI_ORGANIZATION_CONCURRENT_REQUESTS=${AI_ORGANIZATION_CONCURRENT_REQUESTS:-4}
-    volumes:
-      # Mount SQLite database directory from host for persistence
-      - ./database:/app/database:rw
     secrets:
       - ai_service_jwt_secret
     healthcheck:
@@ -92,6 +111,9 @@ services:
 networks:
   internal-net:
     driver: bridge
+
+volumes:
+  postgres-data:
 
 secrets:
   ai_service_jwt_secret:

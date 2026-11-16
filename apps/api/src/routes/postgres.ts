@@ -9,6 +9,18 @@ import { createPostgresSupplierRouter } from '../modules/suppliers/postgres-rout
 import { createPostgresSupplierService } from '../modules/suppliers/postgres';
 import { createPostgresInventoryRouter } from '../modules/inventory/postgres-routes';
 import { createPostgresInventoryService } from '../modules/inventory/postgres';
+import { createPostgresSalesRouter } from '../modules/sales/postgres-routes';
+import { createPostgresSalesService } from '../modules/sales/postgres';
+import { createPostgresStockEventsRouter } from '../modules/stock-events/postgres-routes';
+import { createPostgresStockEventsService } from '../modules/stock-events/postgres';
+import { createPostgresAiRouter } from '../modules/ai/postgres-routes';
+import { createPostgresAiService } from '../modules/ai/postgres';
+import { createPostgresForecastRouter } from '../modules/forecasts/postgres-routes';
+import { createPostgresForecastService } from '../modules/forecasts/postgres';
+import { createPostgresReplenishmentRouter } from '../modules/replenishment/postgres-routes';
+import { createPostgresReplenishmentService } from '../modules/replenishment/postgres';
+import { createPostgresReturnsRouter } from '../modules/returns/postgres-routes';
+import { createPostgresReturnsService } from '../modules/returns/postgres';
 import { authenticatePostgres } from '../middleware/auth-postgres';
 import { createRequirePostgresOrganizationContext } from '../middleware/organization-context-postgres';
 import { checkPostgresHealth } from '../db/postgres';
@@ -26,10 +38,13 @@ router.use('/organizations', authenticatePostgres, createOrganizationOnboardingR
 router.use('/products', authenticatePostgres, requireOrganizationContext, createPostgresProductRouter(createPostgresProductService()));
 router.use('/suppliers', authenticatePostgres, requireOrganizationContext, createPostgresSupplierRouter(createPostgresSupplierService()));
 router.use('/inventory', authenticatePostgres, requireOrganizationContext, createPostgresInventoryRouter(createPostgresInventoryService()));
-for (const mount of ['/inventory', '/products', '/sales', '/stock-events', '/suppliers', '/purchase-orders', '/returns', '/forecasts', '/replenishments', '/ai']) {
-  if (mount === '/inventory' || mount === '/products' || mount === '/suppliers') continue;
-  router.use(mount, authenticatePostgres, requireOrganizationContext, unavailableBusinessRouter);
-}
+router.use('/sales', authenticatePostgres, requireOrganizationContext, createPostgresSalesRouter(createPostgresSalesService()));
+router.use('/stock-events', authenticatePostgres, requireOrganizationContext, createPostgresStockEventsRouter(createPostgresStockEventsService()));
+router.use('/ai', authenticatePostgres, requireOrganizationContext, createPostgresAiRouter(createPostgresAiService()));
+router.use('/forecasts', authenticatePostgres, requireOrganizationContext, createPostgresForecastRouter(createPostgresForecastService()));
+router.use('/replenishments', authenticatePostgres, requireOrganizationContext, createPostgresReplenishmentRouter(createPostgresReplenishmentService()));
+router.use('/returns', authenticatePostgres, requireOrganizationContext, createPostgresReturnsRouter(createPostgresReturnsService()));
+router.use('/purchase-orders', authenticatePostgres, requireOrganizationContext, unavailableBusinessRouter);
 
 export default router;
 export { checkPostgresHealth as databaseHealthCheck };

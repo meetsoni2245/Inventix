@@ -13,7 +13,12 @@ if (getDatabaseDriver(databaseUrl) !== 'postgres') {
   );
 }
 
-export const pgPool = new Pool({ connectionString: databaseUrl });
+export const pgPool = new Pool({
+  connectionString: databaseUrl,
+  max: 10,
+  connectionTimeoutMillis: 5_000,
+  idleTimeoutMillis: 30_000,
+});
 export const db: NodePgDatabase<typeof schema> = drizzle(pgPool, { schema });
 
 export async function checkPostgresHealth(): Promise<boolean> {

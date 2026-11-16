@@ -15,6 +15,9 @@ COPY packages/config/package.json ./packages/config/
 COPY packages/shared-types/package.json ./packages/shared-types/
 COPY packages/validation/package.json ./packages/validation/
 
+# The root npm workspace also declares the API package.
+COPY apps/api/package.json ./apps/api/
+
 # Copy web app manifest
 COPY apps/web/package.json ./apps/web/
 

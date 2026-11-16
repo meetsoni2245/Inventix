@@ -28,7 +28,10 @@ export const checkoutItemSchema = z.object({
 
 export const checkoutSaleSchema = z.object({
   items: z.array(checkoutItemSchema).min(1, 'Checkout requires at least one item'),
-  soldAt: z.string().optional(),
+  soldAt: z.string().optional().refine(
+    (value) => value === undefined || !isNaN(Date.parse(value)),
+    { message: 'soldAt must be a valid date' }
+  ),
 });
 
 export type CreateSaleInput = z.infer<typeof createSaleSchema>;
