@@ -1,0 +1,211 @@
+{
+  "generated_at_utc": "2026-11-16T14:44:02.619289+00:00",
+  "synthetic_only": true,
+  "products": 1,
+  "history_days": 730,
+  "repeated_requests": 10,
+  "gc_forced": false,
+  "memory_note": "tracemalloc tracks Python allocations; RSS includes native libraries and runtime. RSS peak sampled every 10 ms.",
+  "stages": [
+    {
+      "stage": "dataset_preparation",
+      "duration_ms": 168.1723000947386,
+      "python_current_before_bytes": 0,
+      "python_current_after_release_bytes": 139082,
+      "python_peak_bytes": 883111,
+      "python_growth_after_release_bytes": 139082,
+      "rss_before_bytes": 182460416,
+      "rss_after_bytes": 186159104,
+      "rss_growth_bytes": 3698688,
+      "rss_sampled_peak_bytes": 186179584,
+      "summary": {
+        "products": 1,
+        "observations": 730
+      }
+    },
+    {
+      "stage": "walk_forward_evaluation",
+      "duration_ms": 3265.441499883309,
+      "python_current_before_bytes": 0,
+      "python_current_after_release_bytes": 352939,
+      "python_peak_bytes": 2364287,
+      "python_growth_after_release_bytes": 352939,
+      "rss_before_bytes": 186159104,
+      "rss_after_bytes": 191242240,
+      "rss_growth_bytes": 5083136,
+      "rss_sampled_peak_bytes": 191135744,
+      "summary": {
+        "completed_folds": 3,
+        "candidate_count": 5,
+        "statuses": {
+          "moving_average": "evaluated",
+          "seasonal_naive": "evaluated",
+          "simple_exponential_smoothing": "evaluated",
+          "holt_linear": "evaluated",
+          "random_forest": "evaluated"
+        }
+      }
+    },
+    {
+      "stage": "final_model_fit_and_forecast",
+      "duration_ms": 677.4474000558257,
+      "python_current_before_bytes": 0,
+      "python_current_after_release_bytes": 323219,
+      "python_peak_bytes": 904661,
+      "python_growth_after_release_bytes": 323219,
+      "rss_before_bytes": 191324160,
+      "rss_after_bytes": 191303680,
+      "rss_growth_bytes": -20480,
+      "rss_sampled_peak_bytes": 191348736,
+      "summary": {
+        "selected_model": "random_forest",
+        "forecast_points": 7
+      }
+    },
+    {
+      "stage": "full_forecast_response_construction",
+      "duration_ms": 3508.185600163415,
+      "python_current_before_bytes": 0,
+      "python_current_after_release_bytes": 373896,
+      "python_peak_bytes": 2410768,
+      "python_growth_after_release_bytes": 373896,
+      "rss_before_bytes": 191303680,
+      "rss_after_bytes": 191959040,
+      "rss_growth_bytes": 655360,
+      "rss_sampled_peak_bytes": 191913984,
+      "summary": {
+        "products": 1,
+        "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+      }
+    }
+  ],
+  "repeated_request_memory": [
+    {
+      "request_index": 1,
+      "duration_ms": 3490.2508999221027,
+      "python_current_before_bytes": 24431,
+      "python_current_after_release_bytes": 355689,
+      "python_growth_bytes": 331258,
+      "python_peak_bytes": 2426131,
+      "rss_before_bytes": 191995904,
+      "rss_after_bytes": 192024576,
+      "rss_growth_bytes": 28672,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 2,
+      "duration_ms": 3500.0855999533087,
+      "python_current_before_bytes": 368423,
+      "python_current_after_release_bytes": 408926,
+      "python_growth_bytes": 40503,
+      "python_peak_bytes": 2463525,
+      "rss_before_bytes": 192024576,
+      "rss_after_bytes": 192356352,
+      "rss_growth_bytes": 331776,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 3,
+      "duration_ms": 3454.8313000705093,
+      "python_current_before_bytes": 421527,
+      "python_current_after_release_bytes": 387723,
+      "python_growth_bytes": -33804,
+      "python_peak_bytes": 2419572,
+      "rss_before_bytes": 192356352,
+      "rss_after_bytes": 192954368,
+      "rss_growth_bytes": 598016,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 4,
+      "duration_ms": 3525.849499972537,
+      "python_current_before_bytes": 400475,
+      "python_current_after_release_bytes": 410981,
+      "python_growth_bytes": 10506,
+      "python_peak_bytes": 2487394,
+      "rss_before_bytes": 192954368,
+      "rss_after_bytes": 193269760,
+      "rss_growth_bytes": 315392,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 5,
+      "duration_ms": 3450.523199979216,
+      "python_current_before_bytes": 430577,
+      "python_current_after_release_bytes": 393560,
+      "python_growth_bytes": -37017,
+      "python_peak_bytes": 2483564,
+      "rss_before_bytes": 193269760,
+      "rss_after_bytes": 193523712,
+      "rss_growth_bytes": 253952,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 6,
+      "duration_ms": 3459.545499878004,
+      "python_current_before_bytes": 406248,
+      "python_current_after_release_bytes": 427709,
+      "python_growth_bytes": 21461,
+      "python_peak_bytes": 2473300,
+      "rss_before_bytes": 193523712,
+      "rss_after_bytes": 193523712,
+      "rss_growth_bytes": 0,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 7,
+      "duration_ms": 3657.6346999499947,
+      "python_current_before_bytes": 440256,
+      "python_current_after_release_bytes": 453426,
+      "python_growth_bytes": 13170,
+      "python_peak_bytes": 2559554,
+      "rss_before_bytes": 193523712,
+      "rss_after_bytes": 193523712,
+      "rss_growth_bytes": 0,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 8,
+      "duration_ms": 3533.952800091356,
+      "python_current_before_bytes": 466031,
+      "python_current_after_release_bytes": 421826,
+      "python_growth_bytes": -44205,
+      "python_peak_bytes": 2496006,
+      "rss_before_bytes": 193523712,
+      "rss_after_bytes": 194056192,
+      "rss_growth_bytes": 532480,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 9,
+      "duration_ms": 3511.0786000732332,
+      "python_current_before_bytes": 434477,
+      "python_current_after_release_bytes": 448511,
+      "python_growth_bytes": 14034,
+      "python_peak_bytes": 2480518,
+      "rss_before_bytes": 194056192,
+      "rss_after_bytes": 194056192,
+      "rss_growth_bytes": 0,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    },
+    {
+      "request_index": 10,
+      "duration_ms": 3492.458200082183,
+      "python_current_before_bytes": 461225,
+      "python_current_after_release_bytes": 409584,
+      "python_growth_bytes": -51641,
+      "python_peak_bytes": 2499641,
+      "rss_before_bytes": 194056192,
+      "rss_after_bytes": 194060288,
+      "rss_growth_bytes": 4096,
+      "response_signature": "079119de148cb0bd0d8a390326ebdb82b3ec58c481c7de4264d5bf9a3d5e5a8d"
+    }
+  ],
+  "repeated_request_summary": {
+    "median_duration_ms": 3496.271900017746,
+    "median_python_growth_bytes": 11838.0,
+    "median_rss_growth_bytes": 141312.0,
+    "rss_sampled_peak_bytes": 194060288,
+    "response_signature_count": 1
+  }
+}

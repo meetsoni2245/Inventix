@@ -35,6 +35,44 @@ def test_shared_regularized_history_preserves_walk_forward_results():
     assert regularized.equals(regularized_before)
 
 
+def test_walk_forward_reuses_one_training_conversion_per_fold(monkeypatch):
+    import app.services.forecasting.evaluation as evaluation
+
+    series = make_series(0, 90, pattern="weekly_seasonal")
+    original = evaluation._df_to_product_demand_series
+    conversions = []
+
+    def counted(frame):
+        conversions.append(len(frame))
+        return original(frame)
+
+    monkeypatch.setattr(evaluation, "_df_to_product_demand_series", counted)
+    result = evaluate_models_walk_forward(
+        series,
+        candidate_models=(
+            "moving_average",
+            "seasonal_naive",
+            "simple_exponential_smoothing",
+            "holt_linear",
+            "random_forest",
+        ),
+        eval_horizon_days=7,
+        num_folds=3,
+        window_days=7,
+    )
+
+    assert result.completedFolds == 3
+    assert len(conversions) == result.completedFolds
+    assert set(result.models) == {
+        "moving_average",
+        "seasonal_naive",
+        "simple_exponential_smoothing",
+        "holt_linear",
+        "random_forest",
+    }
+    assert all(model.status == "evaluated" for model in result.models.values())
+
+
 def test_advanced_path_regularizes_full_history_once_and_keeps_forecast_semantics(monkeypatch):
     import app.services.forecasting.advanced_service as advanced
 

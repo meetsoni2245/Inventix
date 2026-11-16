@@ -1,0 +1,141 @@
+{
+  "created_at_utc": "2026-11-16T16:10:16.493382+00:00",
+  "synthetic_only": true,
+  "environment": {
+    "python": "3.15.0 (tags/v3.15.0:d220409, Oct  9 2026, 11:55:56) [MSC v.1951 64 bit (AMD64)]",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "AMD64 Family 25 Model 68 Stepping 1, AuthenticAMD",
+    "logical_cpu_count": 16,
+    "installed_ram_bytes": 16989728768,
+    "packages": {
+      "numpy": "2.5.4",
+      "pandas": "3.1.0",
+      "scikit-learn": "1.9.1",
+      "pydantic": "2.14.1",
+      "fastapi": "0.162.0"
+    }
+  },
+  "historical_phase_d_counts_preserved": {
+    "input_products": 500,
+    "selection_outcomes": 497,
+    "selected": 398,
+    "no_eligible_candidate": 99,
+    "old_timing_samples": 494
+  },
+  "corrected_measurement": {
+    "product_count": 500,
+    "history_days": 30,
+    "seed": 7308,
+    "synthetic": true,
+    "scenario_status": "completed",
+    "basic": {
+      "samples": 1,
+      "successful_samples": 1,
+      "failures": [],
+      "mean_ms": 739.5977000705898,
+      "median_ms": 739.5977000705898,
+      "p95_ms": null,
+      "throughput_requests_per_second": 1.3520864111726638,
+      "peak_python_bytes_max": 4531622,
+      "sampled_rss_delta_bytes_max": 442368,
+      "sampled_peak_rss_bytes_max": 222408704,
+      "durations_ms": [
+        739.5977000705898
+      ]
+    },
+    "dataset_preparation": {
+      "samples": 1,
+      "successful_samples": 1,
+      "failures": [],
+      "mean_ms": 2149.294199887663,
+      "median_ms": 2149.294199887663,
+      "p95_ms": null,
+      "throughput_requests_per_second": 0.4652690171742272,
+      "peak_python_bytes_max": 9110443,
+      "sampled_rss_delta_bytes_max": 3350528,
+      "sampled_peak_rss_bytes_max": 227717120,
+      "durations_ms": [
+        2149.294199887663
+      ]
+    },
+    "advanced_stage_approximation": {
+      "mean_ms": 123778.02919968963
+    },
+    "combined_active_api": {
+      "samples": 1,
+      "successful_samples": 1,
+      "failures": [],
+      "mean_ms": 136177.98910010606,
+      "median_ms": 136177.98910010606,
+      "p95_ms": null,
+      "throughput_requests_per_second": 0.007343330641083914,
+      "peak_python_bytes_max": 14624120,
+      "sampled_rss_delta_bytes_max": 16785408,
+      "sampled_peak_rss_bytes_max": 231362560,
+      "durations_ms": [
+        136177.98910010606
+      ],
+      "stage_means_ms": {
+        "walk_forward_evaluation_ms": 116062.50369967893,
+        "final_champion_fit_and_forecast_ms": 7715.525500010699
+      }
+    },
+    "per_product_combined_mean_ms": 273.9999780686239,
+    "per_product_advanced_ms": {
+      "mean": 267.69524466497467,
+      "median": 300.1926001161337,
+      "p95": 387.5452000647783,
+      "samples": 497,
+      "returned_samples": 497
+    },
+    "fallback_count": 99,
+    "model_selection_distribution": {
+      "simple_exponential_smoothing": 97,
+      "seasonal_naive": 84,
+      "holt_linear": 69,
+      "moving_average": 247
+    },
+    "selection_status_distribution": {
+      "selected": 398,
+      "no_eligible_candidate": 99
+    },
+    "product_accounting": {
+      "input_products": 500,
+      "prepared_products": 497,
+      "excluded_products": [
+        {
+          "product_id": "synthetic-product-0143",
+          "reason": "zero_observations"
+        },
+        {
+          "product_id": "synthetic-product-0253",
+          "reason": "zero_observations"
+        },
+        {
+          "product_id": "synthetic-product-0493",
+          "reason": "zero_observations"
+        }
+      ],
+      "response_products": 497,
+      "failed_forecasts": 0,
+      "missing_response_ids": [],
+      "duplicate_response_ids": 0,
+      "selection_outcome_count": 497,
+      "selection_outcomes_reconcile_with_response": true,
+      "completed_warmup_calls": 1,
+      "completed_measured_calls": 1,
+      "expected_measured_product_timing_samples": 497,
+      "measured_product_timing_samples": 497,
+      "measured_product_timing_returned": 497,
+      "timing_samples_match_prepared_count": true,
+      "input_equals_prepared_plus_excluded": true,
+      "prepared_equals_response_plus_missing": true
+    }
+  },
+  "accounting_gate": {
+    "input_reconciles": true,
+    "prepared_reconciles_to_response": true,
+    "selection_outcomes_reconcile": true,
+    "timing_samples_reconcile": true
+  }
+}

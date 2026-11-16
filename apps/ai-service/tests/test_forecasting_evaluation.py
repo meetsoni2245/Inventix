@@ -105,6 +105,20 @@ def test_empty_validation_handling() -> None:
     assert wape is None
 
 
+@pytest.mark.parametrize(
+    ("actuals", "predictions", "message"),
+    [
+        ([1.0, float("nan")], [1.0, 2.0], "Actual demand values must be finite"),
+        ([1.0, 2.0], [1.0, float("inf")], "Predicted demand values must be finite"),
+        ([1.0, -0.1], [1.0, 2.0], "Actual demand values must be non-negative"),
+        ([1.0, 2.0], [1.0, -0.1], "Predicted demand values must be non-negative"),
+    ],
+)
+def test_metric_primitives_reject_nonfinite_or_negative_demand(actuals, predictions, message):
+    with pytest.raises(ValueError, match=message):
+        compute_evaluation_metrics(actuals, predictions)
+
+
 # ---------------------------------------------------------------------------
 # 2. Three-Fold Chronological Walk-Forward Validation
 # ---------------------------------------------------------------------------

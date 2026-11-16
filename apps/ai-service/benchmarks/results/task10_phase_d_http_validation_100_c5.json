@@ -1,0 +1,63 @@
+{
+  "synthetic_only": true,
+  "network_scope": "loopback Uvicorn HTTP; excludes Express, Nginx, database, and deployment network",
+  "products": 1,
+  "history_days": 30,
+  "request_body_bytes": 2200,
+  "warmup_status": 200,
+  "response_signatures_consistent_across_concurrency": true,
+  "environment": {
+    "python": "3.15.0 (tags/v3.15.0:d220409, Oct  9 2026, 11:55:56) [MSC v.1951 64 bit (AMD64)]",
+    "platform": "win32",
+    "logical_cpu_count": 16
+  },
+  "groups": [
+    {
+      "concurrency": 5,
+      "request_count": 100,
+      "success_count": 100,
+      "forecast_product_count_total": 100,
+      "forecast_point_count_total": 700,
+      "invalid_forecast_point_count": 0,
+      "failed_count": 0,
+      "timeout_count": 0,
+      "http_504_count": 0,
+      "failures": [],
+      "mean_latency_ms": 1621.7493089963682,
+      "median_latency_ms": 1619.8280500248075,
+      "p50_latency_ms": 1619.8280500248075,
+      "p95_latency_ms": 1667.4402998760343,
+      "p99_latency_ms": 1778.0385999940336,
+      "first_window_median_latency_ms": 1609.9218500312418,
+      "last_window_median_latency_ms": 1624.5401001069695,
+      "latency_trend_window_requests": 20,
+      "throughput_requests_per_second": 3.0549320872020878,
+      "wall_seconds": 32.73395189992152,
+      "process_cpu_seconds": 33.203125,
+      "peak_python_bytes": 5057588,
+      "current_python_bytes_before": 0,
+      "current_python_bytes_after": 2013476,
+      "current_python_growth_bytes": 2013476,
+      "sampled_rss_before_bytes": 194138112,
+      "sampled_rss_after_bytes": 199839744,
+      "rss_growth_bytes": 5701632,
+      "sampled_peak_rss_bytes": 204410880,
+      "sampled_rss_delta_bytes": 10272768,
+      "fallback_count": 0,
+      "selection_status_counts": {
+        "selected": 100
+      },
+      "selected_model_counts": {
+        "simple_exponential_smoothing": 100
+      },
+      "response_signature_count": 1,
+      "response_signatures_consistent": true,
+      "response_signature_counts": {
+        "aa21aaf12ad5621734b28fea0779f772d6442a35256e05237e2915e1f54c3b5b": 100
+      },
+      "http_status_counts": {
+        "200": 100
+      }
+    }
+  ]
+}

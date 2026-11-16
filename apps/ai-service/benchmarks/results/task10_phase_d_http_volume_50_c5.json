@@ -1,0 +1,60 @@
+{
+  "synthetic_only": true,
+  "network_scope": "loopback Uvicorn HTTP; excludes Express, Nginx, database, and deployment network",
+  "products": 1,
+  "history_days": 30,
+  "request_body_bytes": 2200,
+  "warmup_status": 200,
+  "response_signatures_consistent_across_concurrency": true,
+  "environment": {
+    "python": "3.15.0 (tags/v3.15.0:d220409, Oct  9 2026, 11:55:56) [MSC v.1951 64 bit (AMD64)]",
+    "platform": "win32",
+    "logical_cpu_count": 16
+  },
+  "groups": [
+    {
+      "concurrency": 5,
+      "request_count": 50,
+      "success_count": 50,
+      "failed_count": 0,
+      "timeout_count": 0,
+      "http_504_count": 0,
+      "failures": [],
+      "mean_latency_ms": 2419.9622840061784,
+      "median_latency_ms": 2432.250799960457,
+      "p50_latency_ms": 2432.250799960457,
+      "p95_latency_ms": 2514.970500022173,
+      "p99_latency_ms": null,
+      "first_window_median_latency_ms": 2409.9492500536144,
+      "last_window_median_latency_ms": 2438.1362999556586,
+      "latency_trend_window_requests": 20,
+      "throughput_requests_per_second": 2.042046588767883,
+      "wall_seconds": 24.485239599831402,
+      "process_cpu_seconds": 24.453125,
+      "peak_python_bytes": 3905077,
+      "current_python_bytes_before": 0,
+      "current_python_bytes_after": 2418453,
+      "current_python_growth_bytes": 2418453,
+      "sampled_rss_before_bytes": 194174976,
+      "sampled_rss_after_bytes": 201560064,
+      "rss_growth_bytes": 7385088,
+      "sampled_peak_rss_bytes": 201723904,
+      "sampled_rss_delta_bytes": 7548928,
+      "fallback_count": 0,
+      "selection_status_counts": {
+        "selected": 50
+      },
+      "selected_model_counts": {
+        "simple_exponential_smoothing": 50
+      },
+      "response_signature_count": 1,
+      "response_signatures_consistent": true,
+      "response_signature_counts": {
+        "aa21aaf12ad5621734b28fea0779f772d6442a35256e05237e2915e1f54c3b5b": 50
+      },
+      "http_status_counts": {
+        "200": 50
+      }
+    }
+  ]
+}

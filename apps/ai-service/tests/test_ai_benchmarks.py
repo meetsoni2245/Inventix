@@ -57,6 +57,8 @@ def test_metrics_reject_invalid_or_misaligned_inputs():
         forecast_metrics([1], [float("nan")])
     with pytest.raises(ValueError, match="nonnegative"):
         forecast_metrics([-1], [1])
+    with pytest.raises(ValueError, match="predicted demand must be nonnegative"):
+        forecast_metrics([1], [-1])
 
 
 def test_fold_aggregation_weights_observations_not_fold_percentages():
@@ -88,3 +90,20 @@ def test_benchmark_records_failed_samples_without_raising():
     )
     assert result["successful_samples"] == 0
     assert result["failures"] == ["RuntimeError: controlled benchmark failure"]
+
+
+def test_warmup_failure_does_not_reduce_measured_success_count():
+    calls = 0
+
+    def operation():
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("warmup failure")
+
+    result = measured_call(operation, repeats=2, warmups=1)
+    assert result["samples"] == 2
+    assert result["successful_samples"] == 2
+    assert result["successful_warmups"] == 0
+    assert result["warmup_failures"] == ["RuntimeError: warmup failure"]
+    assert result["measured_failures"] == []
