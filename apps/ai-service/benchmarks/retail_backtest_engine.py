@@ -50,6 +50,17 @@ from app.services.forecasting.selector import (
     select_champion,
 )
 
+
+def _checked_finite_sum(values: Sequence[float], label: str) -> float:
+    try:
+        total = math.fsum(values)
+    except OverflowError as exc:
+        raise ValueError(f"{label} overflowed during holdout evaluation.") from exc
+    if not math.isfinite(total):
+        raise ValueError(f"{label} is non-finite during holdout evaluation.")
+    return total
+
+
 DEFAULT_HOLDOUT_DAYS: int = 56
 VALID_HORIZONS: tuple[int, ...] = (1, 7, 14)
 
@@ -91,6 +102,8 @@ class HoldoutFoldResult(BaseModel):
     censoring_percentage: float = 0.0
     actual_demand_sum: float = 0.0
     predicted_demand_sum: float = 0.0
+    absolute_error_sum: float | None = None
+    squared_error_sum: float | None = None
     evaluation_status: Literal["evaluated", "insufficient_observations", "failed"] = "evaluated"
     reason: str | None = None
     predictions: list[dict[str, Any]] = Field(default_factory=list)
@@ -331,7 +344,12 @@ def run_product_temporal_backtest(
                 )
                 start_d = sp.startDate if hasattr(sp, "startDate") else sp.get("startDate")
                 end_d = sp.endDate if hasattr(sp, "endDate") else sp.get("endDate")
-                if classification == "confirmed_stockout" and censor_confirmed_stockouts:
+                should_censor = (
+                    classification == "confirmed_stockout" and censor_confirmed_stockouts
+                ) or (
+                    classification == "suspected_stockout" and censor_suspected_stockouts
+                )
+                if should_censor and start_d and end_d:
                     curr = date.fromisoformat(start_d)
                     end_dt = date.fromisoformat(end_d)
                     while curr <= end_dt:
@@ -354,6 +372,7 @@ def run_product_temporal_backtest(
                     censor_suspected_stockouts=censor_suspected_stockouts,
                 )
             except Exception as e:
+                failed_censored_count = sum(1 for d_str in val_dates if d_str in holdout_stockout_dates)
                 holdout_results[model_name] = HoldoutFoldResult(
                     model_name=model_name,
                     horizon_days=horizon,
@@ -362,8 +381,9 @@ def run_product_temporal_backtest(
                     validation_end_date=val_dates[-1],
                     total_horizon_observations=len(val_dates),
                     evaluated_observations=0,
-                    censored_observations_count=0,
-                    censoring_percentage=0.0,
+                    censored_observations_count=failed_censored_count,
+                    censoring_percentage=round((failed_censored_count / len(val_dates)) * 100.0, 2)
+                    if val_dates else 0.0,
                     evaluation_status="failed",
                     reason=f"Model execution failed on holdout: {e}",
                 )
@@ -403,9 +423,20 @@ def run_product_temporal_backtest(
                 )
                 continue
 
+            errors = [pred - actual for actual, pred in zip(filtered_actuals, filtered_preds)]
+            if any(not math.isfinite(error) for error in errors):
+                raise ValueError("Holdout prediction error is non-finite.")
+            absolute_errors = [abs(error) for error in errors]
+            squared_errors = [error * error for error in errors]
+            if any(not math.isfinite(value) for value in (*absolute_errors, *squared_errors)):
+                raise ValueError("Holdout error totals overflowed.")
+            actual_sum = _checked_finite_sum(filtered_actuals, "actual demand sum")
+            pred_sum = _checked_finite_sum(filtered_preds, "predicted demand sum")
+            absolute_error_sum = _checked_finite_sum(absolute_errors, "absolute error sum")
+            squared_error_sum = _checked_finite_sum(squared_errors, "squared error sum")
             f_mae, f_rmse, f_wape = compute_evaluation_metrics(filtered_actuals, filtered_preds)
-            actual_sum = float(sum(filtered_actuals))
-            pred_sum = float(sum(filtered_preds))
+            if any(value is not None and not math.isfinite(value) for value in (f_mae, f_rmse, f_wape)):
+                raise ValueError("Holdout metric calculation produced a non-finite result.")
             bias = round(pred_sum - actual_sum, 4)
 
             holdout_fold = HoldoutFoldResult(
@@ -422,10 +453,20 @@ def run_product_temporal_backtest(
                 evaluated_observations=len(filtered_actuals),
                 censored_observations_count=censored_count,
                 censoring_percentage=censoring_pct,
-                actual_demand_sum=round(actual_sum, 4),
-                predicted_demand_sum=round(pred_sum, 4),
+                actual_demand_sum=actual_sum,
+                predicted_demand_sum=pred_sum,
+                absolute_error_sum=absolute_error_sum,
+                squared_error_sum=squared_error_sum,
                 evaluation_status="evaluated",
-                predictions=[p.model_dump() for p in preds],
+                predictions=[
+                    {
+                        "date": date_by_date,
+                        "predictedQuantityFloat": pred_by_date.get(date_by_date, 0.0),
+                        "actual": float(actual_by_date),
+                        "is_censored": date_by_date in holdout_stockout_dates,
+                    }
+                    for date_by_date, actual_by_date in zip(val_dates, val_actuals)
+                ],
             )
             holdout_results[model_name] = holdout_fold
 

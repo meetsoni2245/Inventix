@@ -234,6 +234,36 @@ def test_temporal_backtest_with_stockout_censoring():
         assert hr.evaluated_observations == 5
 
 
+def test_temporal_backtest_censors_suspected_stockout_only_when_enabled():
+    series = _make_series("prod-suspected-stockout", 240, start_date="2022-01-01")
+    _, _, boundaries = create_chronological_partitions(
+        _make_daily_df("prod-suspected-stockout", 240, start_date="2022-01-01"),
+        holdout_days=56,
+    )
+    start = date.fromisoformat(boundaries.holdout_start_date)
+    period = StockoutPeriod(
+        startDate=start.isoformat(),
+        endDate=(start + timedelta(days=1)).isoformat(),
+        durationDays=2,
+        classification="suspected_stockout",
+        confidence=0.7,
+        evidence=["Sales gap with corroborating event."],
+    )
+    result = run_product_temporal_backtest(
+        series,
+        horizon=7,
+        holdout_days=56,
+        candidate_models=("moving_average",),
+        stockout_periods=[period],
+        censor_suspected_stockouts=True,
+    )
+    fold = result.holdout_results["moving_average"]
+    assert fold.total_horizon_observations == 7
+    assert fold.censored_observations_count == 2
+    assert fold.evaluated_observations == 5
+    assert sum(point["is_censored"] for point in fold.predictions) == 2
+
+
 # 8. Test insufficient history handling
 def test_temporal_backtest_insufficient_history():
     # Total history 60 days, but holdout is 56 days -> only 4 days of tuning (< 14 days required)

@@ -82,6 +82,7 @@ def _make_mock_stat_report(
     ci_lower: float = 2.5,
     ci_upper: float = 14.0,
     is_usable: bool = True,
+    confidence_level_pct: float = 95.0,
 ) -> BootstrapConfidenceIntervalReport:
     """Helper to construct a mock BootstrapConfidenceIntervalReport."""
     return BootstrapConfidenceIntervalReport(
@@ -94,6 +95,7 @@ def _make_mock_stat_report(
         valid_replicate_pct=100.0,
         is_ci_usable=is_usable,
         bootstrap_seed=7308,
+        confidence_level_pct=confidence_level_pct,
         ci_lower_bound=ci_lower,
         ci_upper_bound=ci_upper,
         ci_excludes_zero=(ci_lower > 0.0),
@@ -163,6 +165,30 @@ def test_gate_2_confidence_interval_includes_zero():
     assert rep.overall_status == "FAIL"
     assert rep.gate_2_bootstrap_confidence_interval.status == "FAIL"
     assert "fails to exclude zero" in rep.gate_2_bootstrap_confidence_interval.explanation
+
+
+@pytest.mark.parametrize(("confidence", "expected_status"), [
+    (90.0, "INSUFFICIENT_EVIDENCE"),
+    (95.0, "PASS"),
+    (99.0, "INSUFFICIENT_EVIDENCE"),
+])
+def test_gate_2_requires_and_reports_its_approved_95_percent_level(confidence, expected_status):
+    report = _make_mock_stat_report(
+        ci_lower=1.0, ci_upper=2.0, confidence_level_pct=confidence,
+    )
+    result = evaluate_acceptance_gates(
+        evaluation_report=_make_mock_eval_report(),
+        statistical_report=report,
+        baseline_loss=100.0,
+        target_loss=90.0,
+    ).gate_2_bootstrap_confidence_interval
+    assert result.status == expected_status
+    if confidence == 95.0:
+        assert "95% CI" in result.explanation
+    else:
+        assert f"{confidence:g}%" in result.gate_name
+        assert f"{confidence:g}% confidence interval" in result.explanation
+        assert "required 95%" in result.explanation
 
 
 # 4. Gate 3 failure: Overall bias exceeds 5%
