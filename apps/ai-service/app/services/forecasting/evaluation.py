@@ -250,6 +250,13 @@ def evaluate_models_walk_forward(
             "trainSpanDays": train_end_idx + 1,
         })
 
+    # Every candidate uses the same chronological training cut for a given
+    # fold. Cache each slice and model input on first use for this request,
+    # rather than copying and converting it independently for each candidate.
+    # Lazy construction also avoids work when no candidates are requested or
+    # every candidate is ineligible before reaching later folds.
+    fold_training_data: dict[int, tuple[ProductDemandSeries, int]] = {}
+
     # Prepare stockout dates set if stockout censoring is requested
     stockout_dates = _extract_stockout_dates(stockout_periods, censor_confirmed_stockouts, censor_suspected_stockouts)
 
@@ -268,6 +275,7 @@ def evaluate_models_walk_forward(
             missing_date_policy=missing_date_policy,
             censor_confirmed_stockouts=censor_confirmed_stockouts,
             censor_suspected_stockouts=censor_suspected_stockouts,
+            fold_training_data=fold_training_data,
         )
         model_evaluations[model_name] = model_eval
 
@@ -307,6 +315,7 @@ def _evaluate_single_candidate(
     missing_date_policy: Literal["impute_zero", "exclude"],
     censor_confirmed_stockouts: bool,
     censor_suspected_stockouts: bool,
+    fold_training_data: dict[int, tuple[ProductDemandSeries, int]] | None = None,
 ) -> CandidateModelEvaluation:
     """Evaluate one model across all fold splits."""
     fold_metrics_list: list[FoldEvaluationMetrics] = []
@@ -321,11 +330,24 @@ def _evaluate_single_candidate(
         raw_actuals = fold["valActuals"]
 
         # Slice training DataFrame strictly <= train_end_date (zero future data leakage)
-        train_slice_df = reg_df.loc[reg_df["date"] <= train_end_date].copy()
-        train_series = _df_to_product_demand_series(train_slice_df)
+        if fold_training_data is not None:
+            cached_training_data = fold_training_data.get(fold["foldIndex"])
+            if cached_training_data is None:
+                train_slice_df = reg_df.loc[reg_df["date"] <= train_end_date]
+                cached_training_data = (
+                    _df_to_product_demand_series(train_slice_df),
+                    len(train_slice_df),
+                )
+                fold_training_data[fold["foldIndex"]] = cached_training_data
+                del train_slice_df
+            train_series, train_span_days = cached_training_data
+        else:
+            train_slice_df = reg_df.loc[reg_df["date"] <= train_end_date].copy()
+            train_series = _df_to_product_demand_series(train_slice_df)
+            train_span_days = len(train_slice_df)
 
         # Check candidate minimum data requirements for this fold
-        ineligible_reason = _check_model_eligibility(model_name, train_series, len(train_slice_df))
+        ineligible_reason = _check_model_eligibility(model_name, train_series, train_span_days)
         if ineligible_reason is not None:
             return CandidateModelEvaluation(
                 modelName=model_name,
@@ -345,7 +367,6 @@ def _evaluate_single_candidate(
             predictions = _dispatch_model_prediction(
                 model_name=model_name,
                 train_series=train_series,
-                train_slice_df=train_slice_df,
                 horizon_days=eval_horizon_days,
                 window_days=window_days,
                 stockout_periods=stockout_periods,
@@ -475,7 +496,6 @@ def _evaluate_single_candidate(
 def _dispatch_model_prediction(
     model_name: str,
     train_series: ProductDemandSeries,
-    train_slice_df: pd.DataFrame,
     horizon_days: int,
     window_days: int,
     stockout_periods: Sequence[StockoutPeriod | Mapping[str, Any]] | None,
@@ -697,3 +717,11 @@ def _validate_parameters(horizon: int, folds: int, min_train: int, window_days: 
 def _validate_metric_inputs(actuals: Sequence[float], predictions: Sequence[float]) -> None:
     if len(actuals) != len(predictions):
         raise ValueError(f"Actuals count ({len(actuals)}) must match predictions count ({len(predictions)})")
+    if any(not math.isfinite(float(value)) for value in actuals):
+        raise ValueError("Actual demand values must be finite")
+    if any(not math.isfinite(float(value)) for value in predictions):
+        raise ValueError("Predicted demand values must be finite")
+    if any(value < 0 for value in actuals):
+        raise ValueError("Actual demand values must be non-negative")
+    if any(value < 0 for value in predictions):
+        raise ValueError("Predicted demand values must be non-negative")

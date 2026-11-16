@@ -16,6 +16,8 @@ def forecast_metrics(actuals: Sequence[float], predictions: Sequence[float]) -> 
         raise ValueError("metric inputs must be finite")
     if any(actual < 0 for actual, _ in pairs):
         raise ValueError("actual demand must be nonnegative")
+    if any(predicted < 0 for _, predicted in pairs):
+        raise ValueError("predicted demand must be nonnegative")
     errors = [predicted - actual for actual, predicted in pairs]
     absolute_errors = [abs(error) for error in errors]
     actual_magnitude = sum(abs(actual) for actual, _ in pairs)

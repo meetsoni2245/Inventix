@@ -68,13 +68,14 @@ def _memory_status() -> int | None:
 
 
 def measured_call(fn: Callable, repeats: int, warmups: int = 1) -> dict:
-    failures: list[str] = []
+    warmup_failures: list[str] = []
     for _ in range(warmups):
         try:
             fn()
         except Exception as exc:
-            failures.append(f"{type(exc).__name__}: {exc}")
+            warmup_failures.append(f"{type(exc).__name__}: {exc}")
     durations: list[float] = []
+    measured_failures: list[str] = []
     python_peaks: list[int] = []
     rss_deltas: list[int | None] = []
     rss_peaks: list[int | None] = []
@@ -101,7 +102,7 @@ def measured_call(fn: Callable, repeats: int, warmups: int = 1) -> dict:
             python_peaks.append(peak_python)
         except Exception as exc:
             durations.append(time.perf_counter() - started)
-            failures.append(f"{type(exc).__name__}: {exc}")
+            measured_failures.append(f"{type(exc).__name__}: {exc}")
         finally:
             tracemalloc.stop()
             stop.set()
@@ -113,17 +114,21 @@ def measured_call(fn: Callable, repeats: int, warmups: int = 1) -> dict:
         )
     sorted_ms = sorted(value * 1000 for value in durations)
     p95 = None
-    if len(sorted_ms) >= 20 and not failures:
+    if len(sorted_ms) >= 20 and not measured_failures:
         p95 = sorted_ms[min(len(sorted_ms) - 1, int(0.95 * (len(sorted_ms) - 1)))]
     rss_values = [value for value in rss_deltas if value is not None]
     return {
         "samples": len(durations),
-        "successful_samples": repeats - len(failures),
-        "failures": failures,
+        "successful_samples": len(durations) - len(measured_failures),
+        "warmup_samples": warmups,
+        "successful_warmups": warmups - len(warmup_failures),
+        "warmup_failures": warmup_failures,
+        "measured_failures": measured_failures,
+        "failures": warmup_failures + measured_failures,
         "mean_ms": statistics.mean(durations) * 1000 if durations else None,
         "median_ms": statistics.median(durations) * 1000 if durations else None,
         "p95_ms": p95,
-        "throughput_requests_per_second": 1 / statistics.mean(durations) if durations and not failures else None,
+        "throughput_requests_per_second": 1 / statistics.mean(durations) if durations and not measured_failures else None,
         "peak_python_bytes_max": max(python_peaks, default=0),
         "sampled_rss_delta_bytes_max": max(rss_values) if rss_values else None,
         "sampled_peak_rss_bytes_max": max((value for value in rss_peaks if value is not None), default=None),
@@ -176,6 +181,40 @@ def _forecast_request(sales, horizon=7):
     )
 
 
+def _completed_warmup_count(call_records: list[dict]) -> int:
+    """Count warm-up route calls that returned a response; never infer from products."""
+    return sum(
+        record.get("phase") == "warmup" and record.get("route_completed", False)
+        for record in call_records
+    )
+
+
+def _measured_product_timing_samples(call_records: list[dict]) -> list[dict]:
+    """Return per-product timing records tagged as measured, excluding warm-ups."""
+    return [
+        sample
+        for record in call_records
+        if record.get("phase") == "measured"
+        for sample in record.get("per_product_samples", [])
+    ]
+
+
+def _excluded_product_records(source_products, prepared_product_ids: set[str]) -> list[dict]:
+    """Explain products omitted by preparation without assigning guessed causes."""
+    return [
+        {
+            "product_id": series.productId,
+            "reason": (
+                "zero_observations"
+                if series.observationCount == 0
+                else "unresolved_preparation_exclusion"
+            ),
+        }
+        for series in source_products
+        if series.productId not in prepared_product_ids
+    ]
+
+
 def benchmark_scenario(product_count: int, history_days: int, repeats: int) -> dict:
     dataset = make_dataset(product_count, history_days)
     raw_sales = [
@@ -191,7 +230,7 @@ def benchmark_scenario(product_count: int, history_days: int, repeats: int) -> d
     ]
     request = _forecast_request(raw_sales)
     stage_times: list[dict[str, float]] = []
-    per_product_times: list[float] = []
+    active_call_records: list[dict] = []
     original_evaluate = advanced_module.evaluate_models_walk_forward
     original_dispatch = advanced_module._dispatch_full_model
     original_route_advanced = forecast_api.forecast_product_advanced
@@ -221,17 +260,41 @@ def benchmark_scenario(product_count: int, history_days: int, repeats: int) -> d
             stage_times[-1]["final_champion_fit_and_forecast_ms"] += (time.perf_counter() - start) * 1000
 
     def timed_product_forecast(*args, **kwargs):
+        series = args[0] if args else kwargs.get("series")
         start = time.perf_counter()
+        returned = False
         try:
-            return original_route_advanced(*args, **kwargs)
+            result = original_route_advanced(*args, **kwargs)
+            returned = True
+            return result
         finally:
-            per_product_times.append((time.perf_counter() - start) * 1000)
+            if active_call_records:
+                active_call_records[-1]["per_product_samples"].append({
+                    "product_id": getattr(series, "productId", None),
+                    "duration_ms": (time.perf_counter() - start) * 1000,
+                    "returned": returned,
+                })
 
     def run_active():
-        stage_times.append({"walk_forward_evaluation_ms": 0.0, "final_champion_fit_and_forecast_ms": 0.0})
-        response = forecast_api.generate_forecast(request)
-        last_response[:] = [response]
-        return response
+        record = {
+            "phase": "warmup" if not active_call_records else "measured",
+            "walk_forward_evaluation_ms": 0.0,
+            "final_champion_fit_and_forecast_ms": 0.0,
+            "per_product_samples": [],
+            "route_completed": False,
+            "response_product_ids": [],
+        }
+        stage_times.append(record)
+        active_call_records.append(record)
+        try:
+            response = forecast_api.generate_forecast(request)
+            record["route_completed"] = True
+            record["response_product_ids"] = [item.productId for item in response.forecasts]
+            last_response[:] = [response]
+            return response
+        except Exception as exc:
+            record["route_error"] = f"{type(exc).__name__}: {exc}"
+            raise
 
     # Warm-up the relevant kernels before recording active API samples.
     original_evaluate_fn = advanced_module.evaluate_models_walk_forward
@@ -250,23 +313,35 @@ def benchmark_scenario(product_count: int, history_days: int, repeats: int) -> d
             repeats=repeats,
             warmups=1,
         )
-        # Stage totals are sampled per product for active calls; exclude the warm-up call.
-        recorded_stages = stage_times[1:]
+        # Stage totals come only from completed measured calls; warm-up counts are
+        # taken from actual route records, not the requested product count.
+        recorded_stages = [
+            record for record in active_call_records
+            if record["phase"] == "measured" and record["route_completed"]
+        ]
         active["stage_means_ms"] = {
             name: statistics.mean([sample[name] for sample in recorded_stages])
             if recorded_stages else 0.0
             for name in ("walk_forward_evaluation_ms", "final_champion_fit_and_forecast_ms")
         }
-        advanced_only = {
-            "mean_ms": sum(active["stage_means_ms"].values()),
-            "per_product_mean_ms": (
-                sum(active["stage_means_ms"].values()) / product_count if product_count else 0
-            ),
-        }
+        advanced_only = {"mean_ms": sum(active["stage_means_ms"].values())}
         chosen: dict[str, int] = {}
+        selected_champions: dict[str, int] = {}
         statuses: dict[str, int] = {}
         fallback_count = 0
         result = last_response[-1] if last_response else None
+        measured_product_samples = _measured_product_timing_samples(active_call_records)
+        prepared_dataset = prepare_demand_dataset(raw_sales)
+        source_ids = [series.productId for series in dataset.products]
+        prepared_ids = [series.productId for series in prepared_dataset.products]
+        prepared_id_set = set(prepared_ids)
+        excluded = _excluded_product_records(dataset.products, prepared_id_set)
+        timing_samples = [sample["duration_ms"] for sample in measured_product_samples]
+        measured_completed_count = sum(
+            record["phase"] == "measured" and record["route_completed"]
+            for record in active_call_records
+        )
+        expected_timing_samples = len(prepared_ids) * measured_completed_count
         if result is None:
             return {
                 "product_count": product_count,
@@ -283,13 +358,36 @@ def benchmark_scenario(product_count: int, history_days: int, repeats: int) -> d
                 "per_product_combined_mean_ms": None,
                 "fallback_count": None,
                 "model_selection_distribution": {},
+                "actual_forecast_model_distribution": {},
+                "selected_champion_distribution": {},
                 "selection_status_distribution": {},
+                "product_accounting": {
+                    "input_products": product_count,
+                    "prepared_products": len(prepared_ids),
+                    "excluded_products": excluded,
+                    "completed_warmup_calls": _completed_warmup_count(active_call_records),
+                    "completed_measured_calls": measured_completed_count,
+                    "expected_measured_product_timing_samples": expected_timing_samples,
+                    "measured_product_timing_samples": len(timing_samples),
+                    "measured_product_timing_returned": sum(sample["returned"] for sample in measured_product_samples),
+                    "timing_samples_match_prepared_count": len(timing_samples) == expected_timing_samples,
+                },
             }
         for forecast in result.forecasts:
             chosen[forecast.modelName] = chosen.get(forecast.modelName, 0) + 1
+            champion_name = forecast.selectedModel or "none"
+            selected_champions[champion_name] = selected_champions.get(champion_name, 0) + 1
             status = forecast.selectionStatus or "advanced_error"
             statuses[status] = statuses.get(status, 0) + 1
             fallback_count += int(forecast.fallbackUsed)
+        outcome_statuses = {
+            status: count for status, count in statuses.items()
+        }
+        returned_ids = [item.productId for item in result.forecasts]
+        returned_id_set = set(returned_ids)
+        missing_response_ids = [product_id for product_id in prepared_ids if product_id not in returned_id_set]
+        failed_count = sum(item.selectionStatus is None for item in result.forecasts)
+        outcome_reconciles = sum(outcome_statuses.values()) == len(result.forecasts)
         return {
             "product_count": product_count,
             "history_days": history_days,
@@ -300,19 +398,41 @@ def benchmark_scenario(product_count: int, history_days: int, repeats: int) -> d
             "dataset_preparation": preparation,
             "advanced_stage_approximation": advanced_only,
             "combined_active_api": active,
-            "per_product_combined_mean_ms": active["mean_ms"] / product_count if product_count else 0,
+            "per_product_combined_mean_ms": active["mean_ms"] / len(result.forecasts) if result.forecasts else None,
             "per_product_advanced_ms": {
-                "mean": statistics.mean(per_product_times[product_count:]) if per_product_times[product_count:] else None,
-                "median": statistics.median(per_product_times[product_count:]) if per_product_times[product_count:] else None,
+                "mean": statistics.mean(timing_samples) if timing_samples else None,
+                "median": statistics.median(timing_samples) if timing_samples else None,
                 "p95": (
-                    sorted(per_product_times[product_count:])[int(0.95 * (len(per_product_times[product_count:]) - 1))]
-                    if len(per_product_times[product_count:]) >= 20 else None
+                    sorted(timing_samples)[int(0.95 * (len(timing_samples) - 1))]
+                    if len(timing_samples) >= 20 else None
                 ),
-                "samples": len(per_product_times[product_count:]),
+                "samples": len(timing_samples),
+                "returned_samples": sum(sample["returned"] for sample in measured_product_samples),
             },
             "fallback_count": fallback_count,
             "model_selection_distribution": chosen,
+            "actual_forecast_model_distribution": chosen,
+            "selected_champion_distribution": selected_champions,
             "selection_status_distribution": statuses,
+            "product_accounting": {
+                "input_products": product_count,
+                "prepared_products": len(prepared_ids),
+                "excluded_products": excluded,
+                "response_products": len(result.forecasts),
+                "failed_forecasts": failed_count,
+                "missing_response_ids": missing_response_ids,
+                "duplicate_response_ids": len(returned_ids) - len(returned_id_set),
+                "selection_outcome_count": sum(outcome_statuses.values()),
+                "selection_outcomes_reconcile_with_response": outcome_reconciles,
+                "completed_warmup_calls": _completed_warmup_count(active_call_records),
+                "completed_measured_calls": measured_completed_count,
+                "expected_measured_product_timing_samples": expected_timing_samples,
+                "measured_product_timing_samples": len(timing_samples),
+                "measured_product_timing_returned": sum(sample["returned"] for sample in measured_product_samples),
+                "timing_samples_match_prepared_count": len(timing_samples) == expected_timing_samples,
+                "input_equals_prepared_plus_excluded": product_count == len(prepared_ids) + len(excluded),
+                "prepared_equals_response_plus_missing": len(prepared_ids) == len(result.forecasts) + len(missing_response_ids),
+            },
         }
     finally:
         advanced_module.evaluate_models_walk_forward = original_evaluate_fn

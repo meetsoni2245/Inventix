@@ -1,0 +1,597 @@
+{
+  "generated_at_utc": "2026-11-16T14:21:46.905980+00:00",
+  "scenario": {
+    "product_count": 10,
+    "history_days": 30,
+    "seed": 7308,
+    "synthetic": true,
+    "scenario_status": "completed",
+    "basic": {
+      "samples": 3,
+      "successful_samples": 3,
+      "failures": [],
+      "mean_ms": 20.60109997789065,
+      "median_ms": 21.12019993364811,
+      "p95_ms": null,
+      "throughput_requests_per_second": 48.541097372140904,
+      "peak_python_bytes_max": 80760,
+      "sampled_rss_delta_bytes_max": 24576,
+      "sampled_peak_rss_bytes_max": 187650048,
+      "durations_ms": [
+        19.440799951553345,
+        21.12019993364811,
+        21.242300048470497
+      ]
+    },
+    "dataset_preparation": {
+      "samples": 3,
+      "successful_samples": 3,
+      "failures": [],
+      "mean_ms": 100.87310002806286,
+      "median_ms": 100.40710004977882,
+      "p95_ms": null,
+      "throughput_requests_per_second": 9.91344570278697,
+      "peak_python_bytes_max": 254580,
+      "sampled_rss_delta_bytes_max": 24576,
+      "sampled_peak_rss_bytes_max": 187645952,
+      "durations_ms": [
+        96.28359996713698,
+        100.40710004977882,
+        105.92860006727278
+      ]
+    },
+    "advanced_stage_approximation": {
+      "mean_ms": 3963.176300205911,
+      "per_product_mean_ms": 396.3176300205911
+    },
+    "combined_active_api": {
+      "samples": 3,
+      "successful_samples": 3,
+      "failures": [],
+      "mean_ms": 4332.759533310309,
+      "median_ms": 4252.05080001615,
+      "p95_ms": null,
+      "throughput_requests_per_second": 0.23079979221371222,
+      "peak_python_bytes_max": 834899,
+      "sampled_rss_delta_bytes_max": 2371584,
+      "sampled_peak_rss_bytes_max": 187629568,
+      "durations_ms": [
+        4147.637699963525,
+        4252.05080001615,
+        4598.590099951252
+      ],
+      "stage_means_ms": {
+        "walk_forward_evaluation_ms": 3676.890100352466,
+        "final_champion_fit_and_forecast_ms": 286.2861998534451
+      }
+    },
+    "per_product_combined_mean_ms": 433.2759533310309,
+    "per_product_advanced_ms": {
+      "mean": 421.3566000185286,
+      "median": 480.6155499536544,
+      "p95": 558.6342001333833,
+      "samples": 30
+    },
+    "fallback_count": 2,
+    "model_selection_distribution": {
+      "simple_exponential_smoothing": 3,
+      "seasonal_naive": 2,
+      "holt_linear": 2,
+      "moving_average": 3
+    },
+    "selection_status_distribution": {
+      "selected": 8,
+      "no_eligible_candidate": 2
+    }
+  },
+  "quality": [
+    {
+      "productId": "synthetic-product-0000",
+      "selectionStatus": "selected",
+      "selectedModel": "simple_exponential_smoothing",
+      "modelName": "simple_exponential_smoothing",
+      "fallbackUsed": false,
+      "advancedEvaluation": {
+        "primaryMetric": "wape",
+        "mae": 0.846,
+        "rmse": 0.9922,
+        "wape": 7.05,
+        "comparableFoldCount": 3,
+        "explanation": "Product synthetic-product-0000: 4 eligible models,  3 comparable folds. Ranking (best \u2192 worst): simple_exponential_smoothing, moving_average, seasonal_naive, holt_linear Winner selected by WAPE (lower is better)."
+      },
+      "predictions": [
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 12,
+          "predictedQuantityFloat": 12.3621
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 12,
+          "predictedQuantityFloat": 12.3621
+        },
+        {
+          "date": "2020-02-02",
+          "predictedQuantity": 12,
+          "predictedQuantityFloat": 12.3621
+        },
+        {
+          "date": "2020-02-03",
+          "predictedQuantity": 12,
+          "predictedQuantityFloat": 12.3621
+        },
+        {
+          "date": "2020-02-04",
+          "predictedQuantity": 12,
+          "predictedQuantityFloat": 12.3621
+        },
+        {
+          "date": "2020-02-05",
+          "predictedQuantity": 12,
+          "predictedQuantityFloat": 12.3621
+        },
+        {
+          "date": "2020-02-06",
+          "predictedQuantity": 12,
+          "predictedQuantityFloat": 12.3621
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0001",
+      "selectionStatus": "selected",
+      "selectedModel": "seasonal_naive",
+      "modelName": "seasonal_naive",
+      "fallbackUsed": false,
+      "advancedEvaluation": {
+        "primaryMetric": "wape",
+        "mae": 0.5714,
+        "rmse": 0.9258,
+        "wape": 4.51,
+        "comparableFoldCount": 3,
+        "explanation": "Product synthetic-product-0001: 4 eligible models,  3 comparable folds. Ranking (best \u2192 worst): seasonal_naive, simple_exponential_smoothing, holt_linear, moving_average Winner selected by WAPE (lower is better)."
+      },
+      "predictions": [
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 10.0
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 21,
+          "predictedQuantityFloat": 21.0
+        },
+        {
+          "date": "2020-02-02",
+          "predictedQuantity": 19,
+          "predictedQuantityFloat": 19.0
+        },
+        {
+          "date": "2020-02-03",
+          "predictedQuantity": 9,
+          "predictedQuantityFloat": 9.0
+        },
+        {
+          "date": "2020-02-04",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 10.0
+        },
+        {
+          "date": "2020-02-05",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 10.0
+        },
+        {
+          "date": "2020-02-06",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 10.0
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0002",
+      "selectionStatus": "selected",
+      "selectedModel": "holt_linear",
+      "modelName": "holt_linear",
+      "fallbackUsed": false,
+      "advancedEvaluation": {
+        "primaryMetric": "wape",
+        "mae": 3.1429,
+        "rmse": 8.726,
+        "wape": 100.0,
+        "comparableFoldCount": 2,
+        "explanation": "Product synthetic-product-0002: 4 eligible models,  2 comparable folds. Ranking (best \u2192 worst): holt_linear, seasonal_naive, moving_average, simple_exponential_smoothing Winner selected by WAPE (lower is better)."
+      },
+      "predictions": [
+        {
+          "date": "2020-01-26",
+          "predictedQuantity": 7,
+          "predictedQuantityFloat": 7.2743
+        },
+        {
+          "date": "2020-01-27",
+          "predictedQuantity": 8,
+          "predictedQuantityFloat": 7.5973
+        },
+        {
+          "date": "2020-01-28",
+          "predictedQuantity": 8,
+          "predictedQuantityFloat": 7.9202
+        },
+        {
+          "date": "2020-01-29",
+          "predictedQuantity": 8,
+          "predictedQuantityFloat": 8.2431
+        },
+        {
+          "date": "2020-01-30",
+          "predictedQuantity": 9,
+          "predictedQuantityFloat": 8.566
+        },
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 9,
+          "predictedQuantityFloat": 8.8889
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 9,
+          "predictedQuantityFloat": 9.2119
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0003",
+      "selectionStatus": "no_eligible_candidate",
+      "selectedModel": null,
+      "modelName": "moving_average",
+      "fallbackUsed": true,
+      "advancedEvaluation": null,
+      "predictions": [
+        {
+          "date": "2020-01-19",
+          "predictedQuantity": 1,
+          "predictedQuantityFloat": 1.1429
+        },
+        {
+          "date": "2020-01-20",
+          "predictedQuantity": 1,
+          "predictedQuantityFloat": 1.1429
+        },
+        {
+          "date": "2020-01-21",
+          "predictedQuantity": 1,
+          "predictedQuantityFloat": 1.1429
+        },
+        {
+          "date": "2020-01-22",
+          "predictedQuantity": 1,
+          "predictedQuantityFloat": 1.1429
+        },
+        {
+          "date": "2020-01-23",
+          "predictedQuantity": 1,
+          "predictedQuantityFloat": 1.1429
+        },
+        {
+          "date": "2020-01-24",
+          "predictedQuantity": 1,
+          "predictedQuantityFloat": 1.1429
+        },
+        {
+          "date": "2020-01-25",
+          "predictedQuantity": 1,
+          "predictedQuantityFloat": 1.1429
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0004",
+      "selectionStatus": "selected",
+      "selectedModel": "simple_exponential_smoothing",
+      "modelName": "simple_exponential_smoothing",
+      "fallbackUsed": false,
+      "advancedEvaluation": {
+        "primaryMetric": "wape",
+        "mae": 29.0767,
+        "rmse": 34.8639,
+        "wape": 3.85,
+        "comparableFoldCount": 3,
+        "explanation": "Product synthetic-product-0004: 4 eligible models,  3 comparable folds. Ranking (best \u2192 worst): simple_exponential_smoothing, moving_average, seasonal_naive, holt_linear Winner selected by WAPE (lower is better)."
+      },
+      "predictions": [
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 754,
+          "predictedQuantityFloat": 754.0901
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 754,
+          "predictedQuantityFloat": 754.0901
+        },
+        {
+          "date": "2020-02-02",
+          "predictedQuantity": 754,
+          "predictedQuantityFloat": 754.0901
+        },
+        {
+          "date": "2020-02-03",
+          "predictedQuantity": 754,
+          "predictedQuantityFloat": 754.0901
+        },
+        {
+          "date": "2020-02-04",
+          "predictedQuantity": 754,
+          "predictedQuantityFloat": 754.0901
+        },
+        {
+          "date": "2020-02-05",
+          "predictedQuantity": 754,
+          "predictedQuantityFloat": 754.0901
+        },
+        {
+          "date": "2020-02-06",
+          "predictedQuantity": 754,
+          "predictedQuantityFloat": 754.0901
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0005",
+      "selectionStatus": "selected",
+      "selectedModel": "moving_average",
+      "modelName": "moving_average",
+      "fallbackUsed": false,
+      "advancedEvaluation": {
+        "primaryMetric": "wape",
+        "mae": 0.3333,
+        "rmse": 0.5409,
+        "wape": 3.33,
+        "comparableFoldCount": 3,
+        "explanation": "Product synthetic-product-0005: 4 eligible models,  3 comparable folds. Ranking (best \u2192 worst): moving_average, seasonal_naive, simple_exponential_smoothing, holt_linear Winner selected by WAPE (lower is better)."
+      },
+      "predictions": [
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 9.8571
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 9.8571
+        },
+        {
+          "date": "2020-02-02",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 9.8571
+        },
+        {
+          "date": "2020-02-03",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 9.8571
+        },
+        {
+          "date": "2020-02-04",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 9.8571
+        },
+        {
+          "date": "2020-02-05",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 9.8571
+        },
+        {
+          "date": "2020-02-06",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 9.8571
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0006",
+      "selectionStatus": "selected",
+      "selectedModel": "seasonal_naive",
+      "modelName": "seasonal_naive",
+      "fallbackUsed": false,
+      "advancedEvaluation": {
+        "primaryMetric": "wape",
+        "mae": 0.5714,
+        "rmse": 0.8729,
+        "wape": 2.96,
+        "comparableFoldCount": 3,
+        "explanation": "Product synthetic-product-0006: 4 eligible models,  3 comparable folds. Ranking (best \u2192 worst): seasonal_naive, moving_average, simple_exponential_smoothing, holt_linear Winner selected by WAPE (lower is better)."
+      },
+      "predictions": [
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 19,
+          "predictedQuantityFloat": 19.0
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 20,
+          "predictedQuantityFloat": 20.0
+        },
+        {
+          "date": "2020-02-02",
+          "predictedQuantity": 21,
+          "predictedQuantityFloat": 21.0
+        },
+        {
+          "date": "2020-02-03",
+          "predictedQuantity": 20,
+          "predictedQuantityFloat": 20.0
+        },
+        {
+          "date": "2020-02-04",
+          "predictedQuantity": 19,
+          "predictedQuantityFloat": 19.0
+        },
+        {
+          "date": "2020-02-05",
+          "predictedQuantity": 20,
+          "predictedQuantityFloat": 20.0
+        },
+        {
+          "date": "2020-02-06",
+          "predictedQuantity": 19,
+          "predictedQuantityFloat": 19.0
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0007",
+      "selectionStatus": "selected",
+      "selectedModel": "holt_linear",
+      "modelName": "holt_linear",
+      "fallbackUsed": false,
+      "advancedEvaluation": {
+        "primaryMetric": "wape",
+        "mae": 0.4566,
+        "rmse": 0.5718,
+        "wape": 4.0,
+        "comparableFoldCount": 3,
+        "explanation": "Product synthetic-product-0007: 4 eligible models,  3 comparable folds. Ranking (best \u2192 worst): holt_linear, moving_average, seasonal_naive, simple_exponential_smoothing Winner selected by WAPE (lower is better)."
+      },
+      "predictions": [
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 11,
+          "predictedQuantityFloat": 10.7338
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 11,
+          "predictedQuantityFloat": 10.664
+        },
+        {
+          "date": "2020-02-02",
+          "predictedQuantity": 11,
+          "predictedQuantityFloat": 10.5942
+        },
+        {
+          "date": "2020-02-03",
+          "predictedQuantity": 11,
+          "predictedQuantityFloat": 10.5243
+        },
+        {
+          "date": "2020-02-04",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 10.4545
+        },
+        {
+          "date": "2020-02-05",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 10.3847
+        },
+        {
+          "date": "2020-02-06",
+          "predictedQuantity": 10,
+          "predictedQuantityFloat": 10.3149
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0008",
+      "selectionStatus": "no_eligible_candidate",
+      "selectedModel": null,
+      "modelName": "moving_average",
+      "fallbackUsed": true,
+      "advancedEvaluation": null,
+      "predictions": [
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 13,
+          "predictedQuantityFloat": 13.2857
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 13,
+          "predictedQuantityFloat": 13.2857
+        },
+        {
+          "date": "2020-02-02",
+          "predictedQuantity": 13,
+          "predictedQuantityFloat": 13.2857
+        },
+        {
+          "date": "2020-02-03",
+          "predictedQuantity": 13,
+          "predictedQuantityFloat": 13.2857
+        },
+        {
+          "date": "2020-02-04",
+          "predictedQuantity": 13,
+          "predictedQuantityFloat": 13.2857
+        },
+        {
+          "date": "2020-02-05",
+          "predictedQuantity": 13,
+          "predictedQuantityFloat": 13.2857
+        },
+        {
+          "date": "2020-02-06",
+          "predictedQuantity": 13,
+          "predictedQuantityFloat": 13.2857
+        }
+      ]
+    },
+    {
+      "productId": "synthetic-product-0009",
+      "selectionStatus": "selected",
+      "selectedModel": "simple_exponential_smoothing",
+      "modelName": "simple_exponential_smoothing",
+      "fallbackUsed": false,
+      "advancedEvaluation": {
+        "primaryMetric": "wape",
+        "mae": 8.0285,
+        "rmse": 9.7675,
+        "wape": 111.65,
+        "comparableFoldCount": 3,
+        "explanation": "Product synthetic-product-0009: 4 eligible models,  3 comparable folds. Ranking (best \u2192 worst): simple_exponential_smoothing, moving_average, holt_linear, seasonal_naive Winner selected by WAPE (lower is better)."
+      },
+      "predictions": [
+        {
+          "date": "2020-01-31",
+          "predictedQuantity": 14,
+          "predictedQuantityFloat": 13.5367
+        },
+        {
+          "date": "2020-02-01",
+          "predictedQuantity": 14,
+          "predictedQuantityFloat": 13.5367
+        },
+        {
+          "date": "2020-02-02",
+          "predictedQuantity": 14,
+          "predictedQuantityFloat": 13.5367
+        },
+        {
+          "date": "2020-02-03",
+          "predictedQuantity": 14,
+          "predictedQuantityFloat": 13.5367
+        },
+        {
+          "date": "2020-02-04",
+          "predictedQuantity": 14,
+          "predictedQuantityFloat": 13.5367
+        },
+        {
+          "date": "2020-02-05",
+          "predictedQuantity": 14,
+          "predictedQuantityFloat": 13.5367
+        },
+        {
+          "date": "2020-02-06",
+          "predictedQuantity": 14,
+          "predictedQuantityFloat": 13.5367
+        }
+      ]
+    }
+  ],
+  "product_count": 10,
+  "response_product_count": 10
+}
