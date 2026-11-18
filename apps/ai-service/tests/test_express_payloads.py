@@ -56,7 +56,7 @@ def _express_inventory() -> list[dict]:
 
 def test_forecast_endpoint_is_contained() -> None:
     response = client.post("/forecast", json={"sales": _express_sales()})
-    assert response.status_code == 503
+    assert response.status_code == 401
 
 
 def test_stockout_endpoint_is_contained() -> None:
@@ -68,7 +68,7 @@ def test_stockout_endpoint_is_contained() -> None:
             "inventorySnapshots": _express_inventory(),
         },
     )
-    assert response.status_code == 503
+    assert response.status_code == 401
 
 
 def test_replenishment_endpoint_is_contained() -> None:
@@ -80,9 +80,9 @@ def test_replenishment_endpoint_is_contained() -> None:
             "inventorySnapshots": _express_inventory(),
         },
     )
-    assert response.status_code == 503
+    assert response.status_code == 401
 
 
 def test_empty_express_sales_request_is_contained() -> None:
     response = client.post("/forecast", json={"sales": []})
-    assert response.status_code == 503
+    assert response.status_code == 401
