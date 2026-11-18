@@ -461,14 +461,66 @@ def _utc_date_str(value: Any) -> str | None:
         return None
 
 
+def _canonical_event_type(event_type: Any) -> str | None:
+    """Normalize event type canonically matching existing stockout heuristics."""
+    if not isinstance(event_type, str):
+        return None
+    return event_type.strip().upper().replace("-", "_")
+
+
+def _timestamps_conflict(val1: Any, val2: Any) -> bool:
+    """Compare two timestamps for duplicate integrity.
+
+    Returns True if timestamps conflict (represent different instants or incompatible
+    timezone awareness), False if identical or both None.
+    """
+    if (val1 is None) != (val2 is None):
+        return True
+    if val1 is None and val2 is None:
+        return False
+    try:
+        ts1 = pd.Timestamp(val1)
+        ts2 = pd.Timestamp(val2)
+        if pd.isna(ts1) or pd.isna(ts2):
+            return True
+        # If timezone awareness differs (one naive, one aware), do not assume a timezone
+        if (ts1.tzinfo is None) != (ts2.tzinfo is None):
+            return True
+        if ts1.tzinfo is not None:
+            return ts1.tz_convert("UTC") != ts2.tz_convert("UTC")
+        return ts1 != ts2
+    except Exception:
+        return val1 != val2
+
+
+def _is_conflicting_stock_event(evt: StockEventInput, existing: StockEventInput) -> bool:
+    """Determine whether two stock events sharing an ID have conflicting attributes."""
+    if evt.productId != existing.productId:
+        return True
+    if _canonical_event_type(evt.eventType) != _canonical_event_type(existing.eventType):
+        return True
+    if evt.quantity != existing.quantity:
+        return True
+    if _timestamps_conflict(evt.createdAt, existing.createdAt):
+        return True
+    if evt.reason != existing.reason:
+        return True
+    return False
+
+
 def _normalize_stock_events(
     events: Sequence[StockEventInput | Mapping[str, Any]] | None,
 ) -> list[StockEventInput]:
-    """Parse all supplied evidence; malformed records fail the request explicitly."""
+    """Parse all supplied evidence; malformed records fail the request explicitly.
+
+    Exact duplicate event IDs are handled idempotently. Conflicting duplicate event IDs
+    (differing in product, event type, quantity, timestamp, or other material fields)
+    are rejected explicitly to ensure deterministic, order-independent processing.
+    """
     if not events:
         return []
     normalized: list[StockEventInput] = []
-    seen_ids: set[str] = set()
+    seen_events_by_id: dict[str, StockEventInput] = {}
     for item in events:
         evt: StockEventInput | None = None
         if isinstance(item, StockEventInput):
@@ -484,9 +536,14 @@ def _normalize_stock_events(
             raise ValueError("Stock event evidence contains an invalid timestamp")
         if evt.id is not None:
             evt_id_str = str(evt.id)
-            if evt_id_str in seen_ids:
+            if evt_id_str in seen_events_by_id:
+                existing = seen_events_by_id[evt_id_str]
+                if _is_conflicting_stock_event(evt, existing):
+                    raise ValueError(
+                        f"Conflicting stock event evidence for event ID '{evt_id_str}'"
+                    )
                 continue
-            seen_ids.add(evt_id_str)
+            seen_events_by_id[evt_id_str] = evt
         normalized.append(evt)
     return normalized
 
