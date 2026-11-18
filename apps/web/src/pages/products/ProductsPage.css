@@ -1,0 +1,463 @@
+/* Inventix Products page redesign additions.
+   Append this block to apps/web/src/styles.css. */
+
+.products-header--redesigned {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 20px;
+}
+
+.products-eyebrow {
+    margin: 0 0 7px;
+    color: #8190aa;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .12em;
+}
+
+.products-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.products-metric {
+    display: grid;
+    gap: 7px;
+    min-width: 0;
+    padding: 17px 18px;
+    border: 1px solid #e7ecf4;
+    border-radius: 10px;
+    background: #fff;
+}
+
+.products-metric p,
+.products-metric span {
+    margin: 0;
+    color: #7b879c;
+    font-size: 11px;
+}
+
+.products-metric strong {
+    color: #17233f;
+    font-size: 25px;
+    line-height: 1.1;
+    font-weight: 750;
+    letter-spacing: -.04em;
+}
+
+.products-metric--warning strong {
+    color: #b7791f;
+}
+
+.products-metric--danger strong {
+    color: #c24145;
+}
+
+.products-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin-bottom: 17px;
+}
+
+.products-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 270px;
+    min-width: 210px;
+    min-height: 39px;
+    padding: 0 11px;
+    border: 1px solid #dce3ed;
+    border-radius: 7px;
+    background: #fff;
+    color: #8a96aa;
+}
+
+.products-search input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    color: #24324b;
+    background: transparent;
+    font: inherit;
+    font-size: 12px;
+}
+
+.products-filter select {
+    min-height: 39px;
+    max-width: 170px;
+    padding: 0 28px 0 10px;
+    border: 1px solid #dce3ed;
+    border-radius: 7px;
+    color: #34425b;
+    background: #fff;
+    font: inherit;
+    font-size: 11px;
+}
+
+.products-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.products-page .products-table {
+    min-width: 900px;
+}
+
+.products-table th {
+    white-space: nowrap;
+    color: #8290a7;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+
+.products-table td {
+    vertical-align: middle;
+    font-size: 11px;
+}
+
+.products-product-cell {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 170px;
+}
+
+.products-product-cell>span:last-child {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+}
+
+.products-product-cell strong {
+    color: #24324b;
+    font-size: 11px;
+    font-weight: 650;
+}
+
+.products-product-cell small {
+    max-width: 230px;
+    overflow: hidden;
+    color: #8793a7;
+    font-size: 9px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.products-product-avatar {
+    display: grid;
+    flex: 0 0 29px;
+    width: 29px;
+    height: 29px;
+    place-items: center;
+    border-radius: 7px;
+    color: #31568f;
+    background: #eaf0fa;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.products-sku {
+    color: #73819a;
+    font-size: 10px;
+}
+
+.products-stock-badge,
+.products-status-pill {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    padding: 4px 8px;
+    border-radius: 999px;
+    font-size: 9px;
+    font-weight: 650;
+    white-space: nowrap;
+}
+
+.products-stock-badge--healthy,
+.products-status-pill {
+    color: #18744b;
+    background: #e7f5ee;
+}
+
+.products-stock-badge--low {
+    color: #9a6414;
+    background: #fff3d9;
+}
+
+.products-stock-badge--out {
+    color: #b53d43;
+    background: #fdebec;
+}
+
+.products-stock-badge--unavailable {
+    color: #66748a;
+    background: #edf0f5;
+}
+
+.products-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 16px;
+    color: #8793a7;
+    font-size: 10px;
+}
+
+.products-pagination-controls {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+}
+
+.products-empty-state {
+    display: grid;
+    justify-items: center;
+    gap: 8px;
+    padding: 42px 18px;
+    text-align: center;
+}
+
+.products-empty-state h3,
+.products-empty-state p {
+    margin: 0;
+}
+
+.products-empty-state h3 {
+    color: #26344d;
+    font-size: 15px;
+}
+
+.products-empty-state p {
+    max-width: 390px;
+    color: #7b879c;
+    font-size: 12px;
+}
+
+.products-empty-icon {
+    display: grid;
+    width: 42px;
+    height: 42px;
+    place-items: center;
+    border-radius: 12px;
+    color: #31568f;
+    background: #eaf0fa;
+    font-size: 20px;
+}
+
+.product-editor-page {
+    display: grid;
+    gap: 15px;
+}
+
+.products-back-link {
+    width: fit-content;
+    padding: 0;
+    border: 0;
+    color: #526b91;
+    background: transparent;
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+}
+
+.products-required-note {
+    color: #7b879c;
+    font-size: 10px;
+}
+
+.product-editor-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(230px, 290px);
+    gap: 14px;
+}
+
+.product-editor-main,
+.product-editor-aside {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+}
+
+.product-editor-layout .card {
+    min-width: 0;
+}
+
+.product-editor-layout .card-header {
+    margin-bottom: 13px;
+}
+
+.product-editor-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 15px;
+}
+
+.product-editor-grid--pricing {
+    grid-template-columns: minmax(180px, 260px);
+}
+
+.products-field--full {
+    grid-column: 1 / -1;
+}
+
+.products-field label span {
+    color: #8b96a9;
+    font-size: 10px;
+    font-weight: 400;
+}
+
+.products-field textarea {
+    width: 100%;
+    min-height: 92px;
+    padding: 10px;
+    resize: vertical;
+    border: 1px solid #d1d9e5;
+    border-radius: 7px;
+    color: #24324b;
+    background: #fff;
+    font: inherit;
+    font-size: 11px;
+}
+
+.products-field input::placeholder,
+.products-field textarea::placeholder {
+    color: #a0aabc;
+}
+
+.products-field-hint,
+.products-organization-copy {
+    margin: 10px 0 0;
+    color: #7b879c;
+    font-size: 10px;
+    line-height: 1.6;
+}
+
+.products-organization-copy {
+    margin-top: 0;
+    color: #40516c;
+    font-size: 11px;
+}
+
+.products-editor-tip {
+    padding: 15px;
+    border: 1px solid #e5ebf4;
+    border-radius: 9px;
+    background: #eef3fb;
+}
+
+.products-editor-tip strong {
+    color: #2c4267;
+    font-size: 11px;
+}
+
+.products-editor-tip p {
+    margin: 7px 0 0;
+    color: #667894;
+    font-size: 10px;
+    line-height: 1.6;
+}
+
+.product-editor-error {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+.product-editor-footer {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 15px;
+    padding-top: 15px;
+    border-top: 1px solid #e5eaf1;
+}
+
+.product-editor-footer>span {
+    color: #8994a7;
+    font-size: 10px;
+}
+
+.product-editor-footer>div {
+    display: flex;
+    gap: 8px;
+}
+
+@media (max-width: 900px) {
+    .products-metrics {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .product-editor-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .product-editor-aside {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .products-editor-tip {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 600px) {
+    .products-header--redesigned {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    .products-metrics {
+        gap: 9px;
+    }
+
+    .products-metric {
+        padding: 13px;
+    }
+
+    .products-metric strong {
+        font-size: 21px;
+    }
+
+    .products-toolbar {
+        align-items: stretch;
+    }
+
+    .products-search {
+        flex-basis: 100%;
+    }
+
+    .products-filter,
+    .products-filter select {
+        flex: 1;
+        max-width: none;
+        width: 100%;
+    }
+
+    .product-editor-grid,
+    .product-editor-aside {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .product-editor-footer {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .product-editor-footer>div {
+        justify-content: flex-end;
+    }
+
+    .products-pagination {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}

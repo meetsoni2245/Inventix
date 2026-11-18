@@ -47,7 +47,7 @@ export function getStockoutSummaryState(input: StockoutSummaryInput): StockoutSu
       (period) => period.durationDays === 1 && period.startDate === period.endDate,
     ) &&
     new Set(input.periods.map((period) => period.startDate)).size ===
-      input.totalSalesGapDays &&
+    input.totalSalesGapDays &&
     !input.limitations.some((limitation) =>
       /no historical sales records available|no historical sales observations|no on-hand inventory snapshots provided/i.test(
         limitation,

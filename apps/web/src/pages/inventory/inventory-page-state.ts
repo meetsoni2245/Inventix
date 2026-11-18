@@ -32,11 +32,11 @@ export type InventoryEditInput = Required<
 export type InventoryEditValidation =
   | { input: InventoryEditInput; errors: null }
   | {
-      input: null;
-      errors: Partial<
-        Record<"quantity" | "reservedQuantity" | "reorderLevel", string>
-      >;
-    };
+    input: null;
+    errors: Partial<
+      Record<"quantity" | "reservedQuantity" | "reorderLevel", string>
+    >;
+  };
 
 export class InventoryPageLoadError extends Error {
   constructor(

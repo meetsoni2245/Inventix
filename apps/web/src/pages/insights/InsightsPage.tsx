@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import './insights-redesign.css';
 import { ApiError, tenantApiFetch } from '../../lib/api';
 import { getProducts } from '../../services/api/products';
 import { useOrganization } from '../../features/organization/OrganizationContext';
@@ -447,160 +448,106 @@ export function InsightsPage() {
   const empty = activeKind && result ? emptyMessage(activeKind, result) : null;
 
   return (
-    <div>
-      <div className="card insights-header">
-        <h1>AI Insights</h1>
-        <p className="muted" style={{ margin: '0.25rem 0 1rem' }}>
-          Advisory demand forecasting, stockout detection, and replenishment intelligence.
-        </p>
-
-        <div className="alert-banner alert-advisory" style={{ marginBottom: '1rem', padding: '0.75rem 1rem' }}>
-          <div>
-            <div className="alert-title" style={{ fontSize: '0.85rem' }}>
-              Advisory Decision Support
-            </div>
-            <div className="alert-body" style={{ fontSize: '0.8rem' }}>
-              All predictions, stockout flags, and replenishment recommendations are purely advisory.
-              They do not mutate inventory counts or auto-generate purchase orders.
-            </div>
-          </div>
+    <main className="inventix-insights" aria-labelledby="insights-heading">
+      <header className="insights-hero">
+        <div>
+          <span className="insights-eyebrow">INVENTIX INTELLIGENCE</span>
+          <h1 id="insights-heading"><span className="insights-spark">✦</span> AI Insights</h1>
+          <p>Smart insights to understand demand, stock risk and replenishment needs.</p>
         </div>
+        <span className={`insights-hero-status ${loading ? 'is-loading' : result ? 'is-ready' : ''}`}>
+          {loading ? 'Analysis running' : result ? 'Analysis available' : 'Ready to analyze'}
+        </span>
+      </header>
 
-        {organizationMessage ? (
-          <p className="muted" role={organizationStatus === 'unauthorized' ? 'alert' : 'status'}>
-            {organizationMessage}
-          </p>
-        ) : loadingProducts ? (
-          <p className="muted" role="status">Loading catalog products…</p>
-        ) : visibleProductsState?.error ? (
-          <div role="alert">
-            <p className="error">{visibleProductsState.error}</p>
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setProductLoadAttempt((attempt) => attempt + 1)}
-            >
-              Retry
-            </button>
+      <section className="insights-metrics" aria-label="Insight overview">
+        <article className="insight-metric">
+          <span className="insight-metric-icon metric-blue">▥</span>
+          <div><small>Products in catalogue</small><strong>{loadingProducts ? '—' : products.length}</strong><p>Available in this workspace</p></div>
+        </article>
+        <article className="insight-metric">
+          <span className="insight-metric-icon metric-violet">◇</span>
+          <div><small>Selected product</small><strong className="metric-product">{selectedProduct?.name ?? 'Not selected'}</strong><p>{selectedProduct?.sku ?? 'Choose a catalogue product'}</p></div>
+        </article>
+        <article className="insight-metric">
+          <span className="insight-metric-icon metric-green">◷</span>
+          <div><small>Analysis status</small><strong className="metric-product">{loading ? 'Running' : result ? 'Completed' : 'Not run'}</strong><p>{activeKind ? `${activeKind} analysis` : 'No analysis requested'}</p></div>
+        </article>
+        <article className="insight-metric">
+          <span className="insight-metric-icon metric-amber">✧</span>
+          <div><small>Analysis result</small><strong className="metric-product">{result ? (empty ? 'Limited data' : 'Available') : 'Awaiting data'}</strong><p>Based on the latest AI response</p></div>
+        </article>
+      </section>
+
+      <section className="insights-command-panel">
+        <div className="insights-command-copy">
+          <span className="insights-command-kicker">AI DECISION SUPPORT</span>
+          <h2>{loading ? 'Analyzing your product data' : result ? 'Your latest analysis is ready' : 'Turn product data into useful decisions'}</h2>
+          <p>Run demand forecasting, stockout detection or replenishment analysis for a product.</p>
+        </div>
+        <div className="insights-controls insights-controls-redesign">
+          <div className="control-group">
+            <label htmlFor="product">Product</label>
+            <select id="product" value={productId} disabled={loading || loadingProducts || products.length === 0}
+              onChange={(event) => { setProductId(event.target.value); setAnalysis(null); setError(null); }}>
+              {products.map((product) => <option key={product.id} value={product.id}>{product.name} ({product.sku})</option>)}
+            </select>
           </div>
-        ) : products.length === 0 ? (
-          <p className="muted">No products are available for this organization.</p>
-        ) : (
-          <div className="insights-controls">
-            <div className="control-group">
-              <label htmlFor="product">Product</label>
-              <select
-                id="product"
-                value={productId}
-                disabled={loading}
-                onChange={(event) => {
-                  setProductId(event.target.value);
-                  setAnalysis(null);
-                  setError(null);
-                }}
-              >
-                {products.map((product) => (
-                  <option key={product.id} value={product.id}>
-                    {product.name} ({product.sku})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="control-group">
-              <label htmlFor="kind">Insight Type</label>
-              <select
-                id="kind"
-                value={kind}
-                disabled={loading}
-                onChange={(event) => {
-                  setKind(event.target.value as InsightKind);
-                  setAnalysis(null);
-                  setError(null);
-                }}
-              >
-                <option value="forecast">Demand Forecast</option>
-                <option value="stockout">Stockout Analysis</option>
-                <option value="replenishment">Replenishment Recommendation</option>
-              </select>
-            </div>
-
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={runInsight}
-              disabled={
-                loading ||
-                !canLoadTenantDashboard(organizationStatus, organizationId) ||
-                !productSelectionAvailable
-              }
-            >
-              {loading ? (
-                <>
-                  <span className="spinner" />
-                  Analyzing…
-                </>
-              ) : (
-                'Run analysis'
-              )}
-            </button>
+          <div className="control-group">
+            <label htmlFor="kind">Insight type</label>
+            <select id="kind" value={kind} disabled={loading}
+              onChange={(event) => { setKind(event.target.value as InsightKind); setAnalysis(null); setError(null); }}>
+              <option value="forecast">Demand forecast</option>
+              <option value="stockout">Stockout analysis</option>
+              <option value="replenishment">Replenishment recommendation</option>
+            </select>
           </div>
-        )}
+          <button type="button" className="btn-primary insights-run-button" onClick={runInsight}
+            disabled={loading || !canLoadTenantDashboard(organizationStatus, organizationId) || !productSelectionAvailable}>
+            {loading ? <><span className="spinner" /> Analyzing…</> : '✦ Run analysis'}
+          </button>
+        </div>
+      </section>
 
-        {visibleError ? <p className="error" role="alert" style={{ marginTop: '0.75rem' }}>{visibleError}</p> : null}
+      <div className="insights-advisory">
+        <span>ⓘ</span>
+        <div><strong>Advisory decision support</strong><p>Predictions and recommendations do not change inventory or automatically create purchase orders. Review the evidence before acting.</p></div>
       </div>
 
+      {organizationMessage ? (
+        <div className="insights-message" role={organizationStatus === 'unauthorized' ? 'alert' : 'status'}>{organizationMessage}</div>
+      ) : loadingProducts ? (
+        <div className="insights-message" role="status">Loading catalogue products…</div>
+      ) : visibleProductsState?.error ? (
+        <div className="insights-message is-error" role="alert">
+          <p>{visibleProductsState.error}</p>
+          <button type="button" className="btn-secondary" onClick={() => setProductLoadAttempt((attempt) => attempt + 1)}>Retry</button>
+        </div>
+      ) : products.length === 0 ? (
+        <div className="insights-message">No products are available for this organization.</div>
+      ) : null}
+
+      {visibleError ? <p className="error insights-error" role="alert">{visibleError}</p> : null}
       {loading ? (
-        <div className="card empty-state">
-          <span
-            className="spinner"
-            style={{
-              width: '2rem',
-              height: '2rem',
-              borderWidth: '3px',
-              borderTopColor: '#2563eb',
-              borderColor: '#e5e7eb',
-              marginBottom: '1rem',
-            }}
-          />
-          <h3 style={{ margin: '0 0 0.5rem', color: '#111827' }}>Computing Intelligence</h3>
-          <p className="muted" style={{ margin: 0, fontSize: '0.9rem' }}>
-            Querying local ledger snapshots and invoking FastAPI intelligence services for{' '}
-            <strong>{selectedProduct?.name ?? 'selected product'}</strong>…
-          </p>
+        <div className="insights-computing" role="status">
+          <span className="spinner" />
+          <div><strong>Computing intelligence</strong><p>Querying the ledger and AI service for {selectedProduct?.name ?? 'the selected product'}…</p></div>
         </div>
       ) : null}
-
-      {!loading && result && empty ? (
-        <div className="card empty-state">
-          <h3 style={{ margin: '0 0 0.5rem', color: '#111827' }}>Insufficient Data Available</h3>
-          <p className="muted" style={{ margin: 0 }}>
-            {empty}
-          </p>
-        </div>
-      ) : null}
-
-      {!loading && result && !empty && activeKind === 'forecast' ? (
-        <ForecastSection data={result as unknown as DemandForecastResponse} product={selectedProduct} />
-      ) : null}
-
-      {!loading && result && !empty && activeKind === 'stockout' ? (
-        <StockoutSection data={result as unknown as StockoutResponse} product={selectedProduct} />
-      ) : null}
-
-      {!loading && result && !empty && activeKind === 'replenishment' ? (
-        <ReplenishmentSection data={result as unknown as ReplenishmentResponse} product={selectedProduct} />
-      ) : null}
+      {!loading && result && empty ? <div className="insights-empty-result"><strong>Insufficient data available</strong><p>{empty}</p></div> : null}
+      {!loading && result && !empty && activeKind === 'forecast' ? <ForecastSection data={result as unknown as DemandForecastResponse} product={selectedProduct} /> : null}
+      {!loading && result && !empty && activeKind === 'stockout' ? <StockoutSection data={result as unknown as StockoutResponse} product={selectedProduct} /> : null}
+      {!loading && result && !empty && activeKind === 'replenishment' ? <ReplenishmentSection data={result as unknown as ReplenishmentResponse} product={selectedProduct} /> : null}
 
       {result ? (
-        <div className="card" style={{ marginTop: '1.5rem' }}>
-          <details className="raw-json-details" style={{ marginTop: 0, borderTop: 'none', paddingTop: 0 }}>
-            <summary>Inspect Raw API JSON Response ({activeKind ?? kind})</summary>
-            <pre style={{ marginTop: '0.75rem' }}>{JSON.stringify(result, null, 2)}</pre>
+        <section className="insights-raw-panel">
+          <details className="raw-json-details">
+            <summary>Inspect raw API response ({activeKind ?? kind})</summary>
+            <pre>{JSON.stringify(result, null, 2)}</pre>
           </details>
-        </div>
+        </section>
       ) : null}
-    </div>
+    </main>
   );
 }
 
@@ -864,10 +811,10 @@ function StockoutSection({
                     <td>
                       <span
                         className={`badge ${period.classification === 'confirmed_stockout'
-                            ? 'badge-red'
-                            : period.classification === 'suspected_stockout'
-                              ? 'badge-amber'
-                              : 'badge-gray'
+                          ? 'badge-red'
+                          : period.classification === 'suspected_stockout'
+                            ? 'badge-amber'
+                            : 'badge-gray'
                           }`}
                       >
                         {getPeriodClassificationLabel(period.classification)}
