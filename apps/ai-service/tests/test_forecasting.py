@@ -398,6 +398,20 @@ def test_invalid_parameters_raise_value_error() -> None:
         forecast_demand([], min_train_days=0)
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"forecast_horizon_days": True}, "forecast_horizon_days"),
+        ({"window_days": 1.5}, "window_days"),
+        ({"eval_horizon_days": True}, "eval_horizon_days"),
+        ({"min_train_days": 1.5}, "min_train_days"),
+    ],
+)
+def test_direct_forecast_rejects_non_integer_parameters(kwargs, message) -> None:
+    with pytest.raises(ValueError, match=message):
+        forecast_demand([], **kwargs)
+
+
 def test_forecast_with_dataframe_and_sales_processing_result() -> None:
     sales = _daily_sales_series(PRODUCT_A, "2026-06-01", [8, 8, 8])
     df = pd.DataFrame(sales)

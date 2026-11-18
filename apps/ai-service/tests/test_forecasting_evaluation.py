@@ -315,6 +315,24 @@ def test_metric_primitives_reject_nonfinite_or_negative_demand(actuals, predicti
         compute_evaluation_metrics(actuals, predictions)
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"eval_horizon_days": True}, "eval_horizon_days"),
+        ({"num_folds": 1.5}, "num_folds"),
+        ({"min_train_days": True}, "min_train_days"),
+        ({"window_days": 1.5}, "window_days"),
+    ],
+)
+def test_walk_forward_rejects_non_integer_parameters(kwargs, message) -> None:
+    series = _make_series(
+        [(f"2026-01-{day:02d}", 1) for day in range(1, 15)]
+    )
+
+    with pytest.raises(ValueError, match=message):
+        evaluate_models_walk_forward(series, **kwargs)
+
+
 @pytest.mark.parametrize("field_value", [True, False])
 def test_dataset_integer_metadata_rejects_booleans(field_value):
     from pydantic import ValidationError

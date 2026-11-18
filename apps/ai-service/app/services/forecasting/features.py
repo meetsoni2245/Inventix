@@ -103,8 +103,42 @@ def regularize_daily_series(
     if not raw_records:
         return _empty_regularized_dataframe(resolved_product_id)
 
+    cleaned_raw_records: list[dict[str, Any]] = []
+    for raw_record in raw_records:
+        raw_value = raw_record.get("observedQuantity")
+        if raw_value is None:
+            continue
+        if isinstance(raw_value, (bool, np.bool_)):
+            raise ValueError("Observed sales quantities must be finite, non-negative whole numbers.")
+        if isinstance(raw_value, (str, bytes)):
+            if not str(raw_value).strip():
+                continue
+            raise ValueError("Observed sales quantities must be finite, non-negative whole numbers.")
+        try:
+            numeric_value = float(raw_value)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("Observed sales quantities must be finite, non-negative whole numbers.") from None
+        if not math.isfinite(numeric_value):
+            raise ValueError("Observed sales quantities must be finite, non-negative whole numbers.")
+        if numeric_value < 0:
+            raise ValueError("Observed sales quantities cannot be negative.")
+        if not numeric_value.is_integer():
+            raise ValueError("Observed sales quantities must be whole numbers.")
+        cleaned_raw_records.append({
+            "date": raw_record.get("date"),
+            "observedQuantity": numeric_value,
+        })
+
+    if not cleaned_raw_records:
+        return _empty_regularized_dataframe(resolved_product_id)
+
+    raw_records = cleaned_raw_records
+
     # Convert to DataFrame and normalize dates to UTC calendar strings (YYYY-MM-DD)
     df_raw = pd.DataFrame(raw_records)
+    if "observedQuantity" not in df_raw.columns:
+        return _empty_regularized_dataframe(resolved_product_id)
+
     df_raw["date"] = _normalize_date_column(df_raw["date"])
     df_raw["observedQuantity"] = pd.to_numeric(df_raw["observedQuantity"], errors="coerce")
 
@@ -506,7 +540,11 @@ def _extract_raw_observations(
         if series.empty:
             return default_product_id, []
         pid = default_product_id
-        if "productId" in series.columns and not series["productId"].dropna().empty:
+        if (
+            pid is None
+            and "productId" in series.columns
+            and not series["productId"].dropna().empty
+        ):
             pid = str(series["productId"].dropna().iloc[0])
 
         date_col = "date" if "date" in series.columns else ("demandDate" if "demandDate" in series.columns else "soldAt")
@@ -515,22 +553,45 @@ def _extract_raw_observations(
         if date_col not in series.columns or qty_col not in series.columns:
             return pid, []
 
+        working = series
+        if "productId" in working.columns:
+            if pid is not None:
+                working = working.loc[working["productId"].map(
+                    lambda value: value is not None and str(value) == str(pid)
+                )]
         records = [
             {"date": row[date_col], "observedQuantity": row[qty_col]}
-            for row in series.to_dict(orient="records")
+            for row in working.to_dict(orient="records")
         ]
         return pid, records
 
     if isinstance(series, Sequence):
+        mappings = [item for item in series if isinstance(item, Mapping)]
+        explicit_pid = default_product_id
+        pid = explicit_pid
+        if pid is None:
+            identities = {
+                str(item.get("productId") or item.get("product_id"))
+                for item in mappings
+                if item.get("productId") is not None or item.get("product_id") is not None
+            }
+            if len(identities) == 1:
+                pid = next(iter(identities))
+            elif len(identities) > 1:
+                raise ValueError("Ambiguous sequence product identity: multiple product IDs are present.")
+
         records = []
-        pid = default_product_id
-        for item in series:
-            if isinstance(item, Mapping):
-                if pid is None and ("productId" in item or "product_id" in item):
-                    pid = str(item.get("productId") or item.get("product_id"))
-                d = item.get("date") or item.get("demandDate") or item.get("soldAt")
-                q = item.get("observedQuantity") if "observedQuantity" in item else item.get("quantity")
-                records.append({"date": d, "observedQuantity": q})
+        for item in mappings:
+            item_pid = item.get("productId") or item.get("product_id")
+            d = item.get("date") or item.get("demandDate") or item.get("soldAt")
+            q = item.get("observedQuantity") if "observedQuantity" in item else item.get("quantity")
+
+            if pid is not None:
+                if item_pid is not None and str(item_pid) != str(pid):
+                    continue
+                if item_pid is None and explicit_pid is None and identities:
+                    continue
+            records.append({"date": d, "observedQuantity": q})
         return pid, records
 
     return default_product_id, []

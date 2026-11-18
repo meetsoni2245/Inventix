@@ -15,6 +15,7 @@ Implements Task 3 Demand Forecasting stage:
 from __future__ import annotations
 
 import math
+import numbers
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 from uuid import uuid4
@@ -615,6 +616,14 @@ def _validate_parameters(
     eval_horizon_days: int,
     min_train_days: int,
 ) -> None:
+    for name, value in (
+        ("forecast_horizon_days", forecast_horizon_days),
+        ("window_days", window_days),
+        ("eval_horizon_days", eval_horizon_days),
+        ("min_train_days", min_train_days),
+    ):
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Integral):
+            raise ValueError(f"{name} must be a positive integer (>= 1)")
     if forecast_horizon_days < 1:
         raise ValueError("forecast_horizon_days must be a positive integer (>= 1)")
     if window_days < 1:

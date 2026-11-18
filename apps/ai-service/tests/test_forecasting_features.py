@@ -155,6 +155,152 @@ def test_duplicate_dates_are_aggregated() -> None:
     assert df["observed_quantity"].iloc[1] == 12.0
 
 
+def test_mixed_product_dataframe_only_regularizes_first_product() -> None:
+    df = pd.DataFrame([
+        {"date": "2026-07-01", "productId": "product-a", "quantity": 5},
+        {"date": "2026-07-01", "productId": "product-b", "quantity": 100},
+        {"date": "2026-07-02", "productId": "product-a", "quantity": 7},
+    ])
+
+    result = regularize_daily_series(df)
+
+    assert result["productId"].unique().tolist() == ["product-a"]
+    assert result["observed_quantity"].tolist() == [5.0, 7.0]
+
+
+def test_dataframe_regularization_honors_explicit_product_id() -> None:
+    df = pd.DataFrame([
+        {"date": "2026-07-01", "productId": "product-a", "quantity": 5},
+        {"date": "2026-07-01", "productId": "product-b", "quantity": 100},
+        {"date": "2026-07-02", "productId": "product-b", "quantity": 7},
+    ])
+
+    result = regularize_daily_series(df, product_id="product-b")
+
+    assert result["productId"].unique().tolist() == ["product-b"]
+    assert result["observed_quantity"].tolist() == [100.0, 7.0]
+
+
+def test_mixed_product_sequence_rejects_ambiguous_identity() -> None:
+    records = [
+        {"date": "2026-07-01", "productId": "product-a", "quantity": 5},
+        {"date": "2026-07-01", "productId": "product-b", "quantity": 100},
+        {"date": "2026-07-02", "productId": "product-a", "quantity": 7},
+    ]
+
+    with pytest.raises(ValueError, match="Ambiguous sequence product identity"):
+        regularize_daily_series(records)
+
+
+def test_sequence_missing_product_before_identified_product_excludes_unidentified_row() -> None:
+    records = [
+        {"date": "2026-07-01", "quantity": 3},
+        {"date": "2026-07-02", "productId": "product-a", "quantity": 5},
+    ]
+
+    result = regularize_daily_series(records)
+
+    assert result["productId"].unique().tolist() == ["product-a"]
+    assert result["observed_quantity"].tolist() == [5.0]
+
+
+def test_sequence_missing_product_between_two_products_is_ambiguous() -> None:
+    records = [
+        {"date": "2026-07-01", "productId": "product-a", "quantity": 5},
+        {"date": "2026-07-02", "quantity": 3},
+        {"date": "2026-07-03", "productId": "product-b", "quantity": 7},
+    ]
+
+    with pytest.raises(ValueError, match="Ambiguous sequence product identity"):
+        regularize_daily_series(records)
+
+
+def test_sequence_explicit_default_overrides_product_resolution() -> None:
+    records = [
+        {"date": "2026-07-01", "productId": "product-a", "quantity": 5},
+        {"date": "2026-07-02", "quantity": 3},
+        {"date": "2026-07-03", "productId": "product-b", "quantity": 7},
+    ]
+
+    result = regularize_daily_series(records, product_id="product-b")
+
+    assert result["productId"].unique().tolist() == ["product-b"]
+    assert result["observed_quantity"].tolist() == [3.0, 7.0]
+
+
+def test_sequence_with_all_missing_product_ids_remains_supported() -> None:
+    records = [
+        {"date": "2026-07-01", "quantity": 3},
+        {"date": "2026-07-02", "quantity": 5},
+    ]
+
+    result = regularize_daily_series(records)
+
+    assert result["observed_quantity"].tolist() == [3.0, 5.0]
+
+
+def test_empty_sequence_returns_empty_regularized_dataframe() -> None:
+    result = regularize_daily_series([])
+
+    assert result.empty
+    assert list(result.columns) == [
+        "date",
+        "productId",
+        "observed_quantity",
+        "is_missing_date",
+    ]
+
+
+@pytest.mark.parametrize(
+    "bad_quantity",
+    [True, 1.5, float("nan"), float("inf"), -1],
+)
+def test_regularization_rejects_invalid_observed_quantities(bad_quantity) -> None:
+    series = [{"date": "2026-07-01", "quantity": bad_quantity}]
+
+    with pytest.raises(ValueError):
+        regularize_daily_series(series, product_id="product-a")
+
+
+def test_regularization_rejects_invalid_calendar_dates() -> None:
+    series = [{"date": "not-a-date", "quantity": 5}]
+
+    result = regularize_daily_series(series, product_id="product-a")
+
+    assert result.empty
+
+
+def test_regularization_drops_missing_values_and_malformed_dates_but_keeps_valid_rows() -> None:
+    series = [
+        {"date": "2026-07-01", "quantity": 5},
+        {"date": None, "quantity": 7},
+        {"date": "not-a-date", "quantity": 9},
+        {"date": "2026-07-02", "quantity": None},
+        {"date": "2026-07-03", "quantity": 11},
+    ]
+
+    result = regularize_daily_series(
+        series,
+        product_id="product-a",
+        missing_date_policy="exclude",
+    )
+
+    assert result["date"].tolist() == ["2026-07-01", "2026-07-02", "2026-07-03"]
+    assert result["observed_quantity"].iloc[0] == 5.0
+    assert pd.isna(result["observed_quantity"].iloc[1])
+    assert result["observed_quantity"].iloc[2] == 11.0
+
+
+def test_regularization_mixed_valid_and_negative_row_rejects_batch() -> None:
+    series = [
+        {"date": "2026-07-01", "quantity": 5},
+        {"date": "2026-07-02", "quantity": -1},
+    ]
+
+    with pytest.raises(ValueError, match="cannot be negative"):
+        regularize_daily_series(series, product_id="product-a")
+
+
 # ---------------------------------------------------------------------------
 # 4. UTC and Timezone-Aware Timestamps
 # ---------------------------------------------------------------------------

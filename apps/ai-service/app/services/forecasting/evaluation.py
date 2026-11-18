@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import math
+import numbers
 from dataclasses import dataclass, field, replace
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
@@ -820,6 +821,14 @@ def _empty_evaluation_result(
 
 
 def _validate_parameters(horizon: int, folds: int, min_train: int, window_days: int) -> None:
+    for name, value in (
+        ("eval_horizon_days", horizon),
+        ("num_folds", folds),
+        ("min_train_days", min_train),
+        ("window_days", window_days),
+    ):
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, numbers.Integral):
+            raise ValueError(f"{name} must be a positive integer")
     if horizon < 1:
         raise ValueError(f"eval_horizon_days must be >= 1, got {horizon}")
     if folds < 1:

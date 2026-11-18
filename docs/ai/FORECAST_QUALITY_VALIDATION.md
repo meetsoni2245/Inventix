@@ -69,3 +69,30 @@ The benchmark compares the basic moving-average baseline with advanced candidate
 Fold origins and validation start/end dates are emitted for review. Forecast folds are chronological and never train on observations later than their forecast origin. Seeds vary generated products, not time order. This verifies the harness's time ordering, not all possible leakage in upstream real-data collection.
 
 All data are synthetic, quantities are generated under chosen patterns, and results use a single dependency/runtime version. There is no verified public retail dataset or licensed real-world dataset in this validation. No production accuracy claim is justified. Before using forecast quality for inventory policy, validate on representative anonymized sales histories with calendar effects, promotions, stockouts/censoring, assortment changes, and product lifecycle context; define business-weighted costs for over/under-forecasting.
+
+## Input and isolation hardening
+
+Forecast regularization is product-specific for direct DataFrame and mapping-sequence inputs:
+
+- Mixed-product DataFrames select the first resolved product identity unless an explicit `product_id` is supplied.
+- Mapping sequences with exactly one distinct product identity select that product and exclude unidentified observations.
+- Mapping sequences containing multiple distinct product identities are rejected as ambiguous unless an explicit `product_id` is supplied.
+- When an explicit `product_id` is supplied, mapping sequences select that product and exclude observations explicitly belonging to other products.
+- Sequences with no product IDs retain the existing implicit single-series behavior.
+- Mixed product IDs are never aggregated together.
+- Raw demand quantities must be finite, non-negative whole numbers.
+- Boolean quantities, fractional quantities, negative quantities, non-finite quantities, and invalid calendar dates are rejected.
+- Direct evaluation parameters must be positive integers; booleans and fractional parameter values are rejected.
+
+These checks protect the forecasting subsystem from silent cross-product aggregation and silent rounding. They do not establish tenant ownership for externally supplied data; tenant authorization remains the responsibility of the Express/gateway and AI JWT boundary.
+
+## Quantity contract and invalid-row policy
+
+Retail sales quantities are authoritative whole numbers:
+
+- Express sale schemas require integer quantities: [apps/api/src/modules/sales/schema.ts](/apps/api/src/modules/sales/schema.ts:3).
+- PostgreSQL sale-item quantity is an integer with a positive check: [apps/api/src/db/schema.pg.ts](/apps/api/src/db/schema.pg.ts:454).
+- The AI sales processor accepts only whole integer quantities at least one: [apps/ai-service/app/services/sales_processing/processor.py](/apps/ai-service/app/services/sales_processing/processor.py:164).
+- Prepared observations use `StrictInt`: [apps/ai-service/app/schemas/dataset.py](/apps/ai-service/app/schemas/dataset.py:19).
+
+The regularizer therefore rejects booleans, fractional quantities, negative quantities, strings, NaN, and infinity. `None` is treated as a missing quantity row and omitted; missing or malformed calendar dates are omitted by existing regularization behavior. A batch containing a negative or otherwise invalid value is not partially accepted.
