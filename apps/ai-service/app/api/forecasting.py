@@ -123,10 +123,6 @@ def _apply_observation_evidence(
         qualified_by_date = {}
         for day, row in observed_by_date.items():
             item = evidence_by_key.get((series.productId, day))
-            if item is None:
-                excluded_unqualified_days += 1
-                exclusion_reasons["missing_completeness_evidence"] += 1
-                continue
             if (
                 sales_profile is not None
                 and sales_profile.has_unqualifiable_sales_for_date(series.productId, day)
@@ -135,10 +131,15 @@ def _apply_observation_evidence(
                 evidence_excluded_for_unqualifiable_sales += 1
                 exclusion_reasons["duplicate_or_ambiguous_sale_identity"] += 1
                 if (
-                    item.unitsSold == 0
+                    item is not None
+                    and item.unitsSold == 0
                     and sales_profile.has_raw_sales_for_date(series.productId, day)
                 ):
                     zero_evidence_excluded_for_raw_sales += 1
+                continue
+            if item is None:
+                excluded_unqualified_days += 1
+                exclusion_reasons["missing_completeness_evidence"] += 1
                 continue
             if item.unitsSold != row.observedQuantity:
                 raise HTTPException(
@@ -369,6 +370,14 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
             row.saleCount for series in dataset.products for row in series.observations
         ),
     }))
+    notes.append(
+        "Task A1 request profile: "
+        f"rawSalesRowsReceived={profile.report.raw_sales_rows_received}; "
+        f"invalidSalesRows={profile.report.invalid_sales_rows_count}; "
+        f"repeatedSaleItemIdGroups={profile.report.repeated_sale_item_id_groups}; "
+        f"preparedSaleCount={profile.report.prepared_sale_count}; "
+        f"forecastQualifiedSaleCount={profile.report.forecast_qualified_sale_count}"
+    )
     _emit_forecast_event("forecast.data_qualification", **profile.report.model_dump())
     # Explicit legacy impute_zero requests are accepted for request compatibility,
     # but the production endpoint never uses them without trusted daily evidence.

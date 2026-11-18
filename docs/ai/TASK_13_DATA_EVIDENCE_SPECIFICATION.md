@@ -58,6 +58,25 @@ class ObservationEvidence(BaseModel):
 4. **Consistency Enforcement:** `unitsSold` in `ObservationEvidence` must match the aggregated sum of raw sales rows for that date. Any discrepancy triggers HTTP 422.
 5. **Raw Sales Conflict Protection:** If an evidence row asserts $\text{unitsSold} = 0$ but raw sales records exist for that date (even unmappable or malformed records), the zero-evidence claim is rejected and the day is marked ineligible.
 
+### 2.4 Product-Level Accounting
+
+The forecast response preserves the following product-specific meanings through existing `notes` fields:
+
+- `originalRecordedObservations`: observations in the prepared source dataset before evidence filtering.
+- `qualifiedModelInputObservations`: observations retained for model input, including synthesized zero-sales observations created only by explicitly qualified evidence.
+- `excludedRecordedObservations`: original recorded observations removed during evidence qualification.
+- `missingCalendarDates`: calendar gaps in the source history; missing dates are not excluded recorded observations.
+
+Invalid or repeated raw sale rows removed during profiling are not counted as original recorded observations. The raw profiling report remains separate and must not be inferred from prepared-dataset counts.
+
+Each excluded recorded observation contributes to exactly one mutually exclusive primary reason:
+
+1. duplicate or ambiguous sale identity;
+2. missing completeness evidence;
+3. incomplete feed;
+4. unavailable inventory;
+5. demand censoring.
+
 ---
 
 ## 3. Inventory Snapshot Freshness Contract (Task 13-02)

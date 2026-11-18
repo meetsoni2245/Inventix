@@ -226,6 +226,12 @@ def test_repeated_sale_item_day_cannot_be_inserted_as_zero_or_reach_forecasting(
         "excluded 1 recorded or evidenced product-days" in note.lower()
         for note in response.notes
     )
+    assert any(
+        "Task A1 request profile:" in note
+        and "repeatedSaleItemIdGroups=1" in note
+        and "preparedSaleCount=1" in note
+        for note in response.notes
+    )
     qualification = next(fields for name, fields in events if name == "forecast.data_qualification")
     assert qualification["zero_evidence_blocked_by_raw_sales_product_days"] == 1
     assert qualification["raw_sales_rows_received"] == 3
@@ -257,6 +263,35 @@ def test_invalid_raw_sale_day_cannot_be_certified_as_zero() -> None:
     assert [row.date for row in result.products[0].observations] == ["2026-01-01"]
     assert any("raw sale rows were present" in note for note in result.notes)
     assert profile.report.invalid_sales_rows_count == 1
+
+
+def test_repeated_identity_without_evidence_uses_duplicate_primary_reason() -> None:
+    profile = profile_retail_sales([
+        {
+            "id": "reused-item",
+            "transactionId": "tx-jan-1",
+            "productId": PRODUCT,
+            "quantity": 5,
+            "soldAt": "2026-01-01T10:00:00Z",
+        },
+        {
+            "id": "reused-item",
+            "transactionId": "tx-jan-1b",
+            "productId": PRODUCT,
+            "quantity": 7,
+            "soldAt": "2026-01-01T11:00:00Z",
+        },
+    ])
+    result = _apply_observation_evidence(_dataset(), None, profile)
+    accounting = next(
+        note for note in result.notes if note.startswith("Task A1:")
+    )
+
+    assert "originalRecordedObservations=2" in accounting
+    assert "qualifiedModelInputObservations=0" in accounting
+    assert "excludedRecordedObservations=2" in accounting
+    assert "duplicate_or_ambiguous_sale_identity=1" in accounting
+    assert "missing_completeness_evidence=1" in accounting
 
 
 def test_missing_date_without_evidence_remains_unknown_and_unqualified() -> None:
