@@ -306,19 +306,20 @@ def test_zero_actual_demand_in_holdout_handles_percentage_metrics() -> None:
         DemandObservation(date=f"2026-03-{i:02d}", observedQuantity=5, saleCount=1)
         for i in range(1, 15)
     ]
-    # Add an observation at day 22 so history span includes days 15..21 as missing
-    observations.append(
-        DemandObservation(date="2026-03-22", observedQuantity=2, saleCount=1)
+    # Explicitly qualified zero-demand days represent the zero-actual holdout.
+    observations.extend(
+        DemandObservation(date=f"2026-03-{i:02d}", observedQuantity=0, saleCount=0)
+        for i in range(15, 22)
     )
     series = ProductDemandSeries(
         productId=PRODUCT_A,
         firstObservedDate="2026-03-01",
-        lastObservedDate="2026-03-21", # holdout is days 15..21 (all missing -> imputed to 0)
+        lastObservedDate="2026-03-21",
         historySpanDays=21,
-        observationCount=14,
+        observationCount=21,
         totalObservedQuantity=70,
-        missingDates=[f"2026-03-{i:02d}" for i in range(15, 22)],
-        observations=observations[:-1],
+        missingDates=[],
+        observations=observations,
     )
 
     eval_res = evaluate_product_chronological(

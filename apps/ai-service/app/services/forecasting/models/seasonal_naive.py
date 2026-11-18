@@ -189,7 +189,11 @@ class SeasonalNaiveModel:
             cycle_idx = (h - 1) % self.season_length
             raw_rate = self._fitted_cycle[cycle_idx]
 
-            finite_rate = max(0.0, float(raw_rate)) if math.isfinite(raw_rate) else 0.0
+            if not math.isfinite(raw_rate):
+                raise ValueError("Seasonal naive model produced a non-finite fitted rate")
+            if raw_rate < 0:
+                raise ValueError("Seasonal naive model produced a negative fitted rate")
+            finite_rate = float(raw_rate)
             exact_rate = round(finite_rate, 4)
             rounded_qty = max(0, int(round(finite_rate)))
 

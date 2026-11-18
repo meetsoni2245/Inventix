@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
+import numpy as np
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services.sales_processing import (
     SALES_COLUMNS,
+    dataframe_to_records,
     process_sales_records,
 )
 
@@ -66,6 +71,48 @@ def test_empty_input_returns_empty_dataframe() -> None:
     assert result.valid_count == 0
     assert result.dataframe.empty
     assert list(result.dataframe.columns) == list(SALES_COLUMNS)
+
+
+def test_sales_integer_precision_is_preserved_within_json_safe_range():
+    exact = 2_147_483_647
+    result = process_sales_records([_sale(quantity=exact, unit_price=exact, total_price=exact)])
+    assert result.dataframe.iloc[0]["quantity"] == exact
+    assert result.dataframe.iloc[0]["unitPriceInCents"] == exact
+    assert result.dataframe.iloc[0]["totalPriceInCents"] == exact
+
+
+def test_sales_integers_outside_json_safe_range_are_rejected():
+    result = process_sales_records([_sale(quantity=2_147_483_648)])
+    assert result.valid_count == 0
+
+
+@pytest.mark.parametrize(
+    "value", [True, np.bool_(True), float("nan"), float("inf"), float("-inf"), [1], 2_147_483_648],
+    ids=["python-bool", "numpy-bool", "nan", "positive-infinity", "negative-infinity", "unsupported-type", "above-int32"],
+)
+def test_sales_quantities_reject_boolean_nonfinite_unsupported_and_out_of_range_values(value):
+    result = process_sales_records([_sale(quantity=value)])
+    assert result.valid_count == 0
+    assert result.dropped_invalid_count == 1
+
+
+def test_decimal_string_quantity_and_signed_integer_price_boundaries_are_exact():
+    result = process_sales_records([_sale(
+        quantity="2147483647.000", unit_price=-2_147_483_648, total_price=2_147_483_647,
+    )])
+    assert result.valid_count == 1
+    row = result.dataframe.iloc[0]
+    assert row["quantity"] == 2_147_483_647
+    assert row["unitPriceInCents"] == -2_147_483_648
+    assert row["totalPriceInCents"] == 2_147_483_647
+
+
+def test_invalid_optional_prices_remain_missing_without_dropping_valid_sale():
+    result = process_sales_records([_sale(quantity=2, unit_price=None, total_price=2_147_483_648)])
+    assert result.valid_count == 1
+    record = dataframe_to_records(result.dataframe)[0]
+    assert record["unitPriceInCents"] is None
+    assert record["totalPriceInCents"] is None
 
 
 def test_none_input_is_treated_as_empty() -> None:

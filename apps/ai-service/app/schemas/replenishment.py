@@ -1,7 +1,7 @@
 """Replenishment and stockout-aware demand forecasting schemas."""
 
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from app.schemas.dataset import PreparedDemandDataset
 from app.schemas.forecasting import DailyForecastPoint
@@ -90,10 +90,10 @@ class ReplenishmentRequest(BaseModel):
     sales: list[dict[str, Any]] | None = None
     stockEvents: list[StockEventInput] = Field(default_factory=list)
     inventorySnapshots: list[InventorySnapshotInput] = Field(default_factory=list)
-    planningHorizonDays: int = Field(default=7, ge=1, le=90)
-    leadTimeDays: int = Field(default=3, ge=0, le=60)
-    safetyStockDays: int = Field(default=2, ge=0, le=30)
-    baselineWindowDays: int = Field(default=14, ge=1, le=365)
+    planningHorizonDays: StrictInt = Field(default=7, ge=1, le=90)
+    leadTimeDays: StrictInt = Field(default=3, ge=0, le=60)
+    safetyStockDays: StrictInt = Field(default=2, ge=0, le=30)
+    baselineWindowDays: StrictInt = Field(default=14, ge=1, le=365)
 
 
 class ReplenishmentResponse(BaseModel):

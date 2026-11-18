@@ -203,6 +203,9 @@ def test_missing_date_without_evidence_remains_unknown_and_unqualified() -> None
     assert series.observations == []
     assert series.observationCount == 0
     assert series.missingDates == ["2026-01-02"]
+    assert series.firstObservedDate == "2026-01-01"
+    assert series.lastObservedDate == "2026-01-03"
+    assert series.historySpanDays == 3
     assert any("excluded 2 recorded or evidenced product-days" in note for note in result.notes)
 
 
@@ -233,6 +236,8 @@ def test_confirmed_stockout_censoring_excludes_recorded_sales_day() -> None:
     ]
     result = _apply_observation_evidence(_dataset(), evidence)
     assert [row.date for row in result.products[0].observations] == ["2026-01-01"]
+    assert result.products[0].lastObservedDate == "2026-01-01"
+    assert result.products[0].historySpanDays == 1
 
 
 def test_demand_censoring_is_independent_of_completeness_and_availability() -> None:

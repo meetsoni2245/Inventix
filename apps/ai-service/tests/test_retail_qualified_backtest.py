@@ -501,7 +501,7 @@ def test_tuning_candidate_missing_or_invalid_prediction_fails_without_zero_fill(
     assert "omitted or returned an invalid prediction" in (result.reason or "")
 
 
-def test_shared_evaluator_default_preserves_legacy_missing_prediction_behavior(monkeypatch):
+def test_shared_evaluator_default_fails_closed_on_missing_predictions(monkeypatch):
     import app.services.forecasting.evaluation as evaluation
     from app.schemas.dataset import ProductDemandSeries
 
@@ -522,7 +522,7 @@ def test_shared_evaluator_default_preserves_legacy_missing_prediction_behavior(m
         num_folds=1, min_train_days=7,
     )
 
-    assert result.models["moving_average"].status == "evaluated"
+    assert result.models["moving_average"].status == "failed"
     assert result.models["moving_average"].predictedDemandSum == 0.0
 
 

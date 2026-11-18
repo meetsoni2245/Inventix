@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import json
 from benchmarks.retail_evaluation_pipeline import evaluate_qualified_retail_models
 
 
@@ -67,3 +68,23 @@ def test_end_to_end_pipeline_qualifies_selects_bootstraps_and_records_settings()
     )
     assert repeated.statistical_evaluation.model_dump() == result.statistical_evaluation.model_dump()
     assert repeated.aggregate_evaluation.model_dump() == result.aggregate_evaluation.model_dump()
+
+
+def test_offline_pipeline_cli_writes_reviewable_report_without_overwriting(tmp_path):
+    from benchmarks.retail_evaluation_pipeline import main
+    input_path = tmp_path / "qualified-evidence.json"
+    output_path = tmp_path / "evaluation-report.json"
+    input_path.write_text(json.dumps(_qualified_rows()), encoding="utf-8")
+    args = [
+        "--input", str(input_path), "--output", str(output_path),
+        "--candidate-models", "moving_average", "seasonal_naive",
+        "--bootstrap-replicates", "100", "--bootstrap-seed", "9182",
+        "--min-paired-products", "3",
+    ]
+    assert main(args) == 0
+    report = json.loads(output_path.read_text(encoding="utf-8"))
+    assert report["evaluation_settings"]["bootstrap_seed"] == 9182
+    assert report["evaluation_settings"]["selection_evidence"] == "chronological tuning partition only"
+    import pytest
+    with pytest.raises(FileExistsError):
+        main(args)

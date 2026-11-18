@@ -30,6 +30,7 @@ MAX_FORECAST_PRODUCTS = 25
 MAX_HISTORY_DAYS_PER_PRODUCT = 730
 MAX_TOTAL_HISTORY_DAYS = 1_500
 MAX_SALES_RECORDS = 100_000
+MAX_EVIDENCE_RECORDS = 100_000
 
 
 def _emit_forecast_event(event_name: str, **fields) -> None:
@@ -143,25 +144,27 @@ def _apply_observation_evidence(
         qualified_rows = [qualified_by_date[day] for day in sorted(qualified_by_date)]
         first_date = series.firstObservedDate
         last_date = series.lastObservedDate
+        history_span_days = series.historySpanDays
         if qualified_rows:
             first_date = qualified_rows[0].date
             last_date = qualified_rows[-1].date
             start = date.fromisoformat(first_date)
             end = date.fromisoformat(last_date)
+            history_span_days = (end - start).days + 1
             qualified_dates = {row.date for row in qualified_rows}
-            calendar = []
-            cursor = start
-            while cursor <= end:
-                calendar.append(cursor.isoformat())
-                cursor += timedelta(days=1)
-            missing_dates = [day for day in calendar if day not in qualified_dates]
+            missing_dates = [
+                (start + timedelta(days=offset)).isoformat()
+                for offset in range(history_span_days)
+                if (start + timedelta(days=offset)).isoformat() not in qualified_dates
+            ]
         else:
+            # Preserve the source history window and its known gaps for audit when
+            # every day is excluded; no model receives these unqualified rows.
             missing_dates = list(series.missingDates)
-            # Keep the original history bounds for auditability, but no unqualified
-            # observations are passed to forecasting/evaluation.
         qualified_products.append(series.model_copy(update={
             "firstObservedDate": first_date,
             "lastObservedDate": last_date,
+            "historySpanDays": history_span_days,
             "observations": qualified_rows,
             "observationCount": len(qualified_rows),
             "totalObservedQuantity": sum(row.observedQuantity for row in qualified_rows),
@@ -202,7 +205,7 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
     Keeps route handler thin by delegating all logic to the forecasting service.
     """
     started = time.perf_counter()
-    sales_record_count = len(payload.sales or []) if payload.dataset is None else 0
+    sales_record_count = len(payload.sales or [])
     if sales_record_count > MAX_SALES_RECORDS:
         _emit_forecast_event(
             "forecast.rejected_oversized",
@@ -214,6 +217,18 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
             status_code=413,
             detail=f"Forecast request exceeds the maximum of {MAX_SALES_RECORDS} sales records.",
         )
+    submitted_evidence_count = (
+        sales_record_count
+        + len(payload.stockEvents)
+        + len(payload.observationEvidence or [])
+        + (
+            sum(len(series.observations) for series in payload.dataset.products)
+            if payload.dataset is not None
+            else 0
+        )
+    )
+    if submitted_evidence_count > MAX_EVIDENCE_RECORDS:
+        raise HTTPException(status_code=413, detail="Forecast request exceeds the evidence record limit.")
 
     if payload.dataset is None:
         profile = profile_retail_sales(
@@ -230,6 +245,28 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
     else:
         profile = profile_retail_sales([], payload.stockEvents, payload.observationEvidence)
         dataset = payload.dataset
+    # Bound work from the submitted dataset before evidence filtering can reduce
+    # the number of observations that proceed into forecasting.
+    submitted_product_count = len(dataset.products)
+    submitted_history_days = [series.historySpanDays for series in dataset.products]
+    if submitted_product_count > MAX_FORECAST_PRODUCTS:
+        _emit_forecast_event(
+            "forecast.rejected_oversized", reason="product_count",
+            observed_count=submitted_product_count, configured_limit=MAX_FORECAST_PRODUCTS,
+        )
+        raise HTTPException(status_code=413, detail=f"Forecast request exceeds the maximum of {MAX_FORECAST_PRODUCTS} products.")
+    if max(submitted_history_days, default=0) > MAX_HISTORY_DAYS_PER_PRODUCT:
+        _emit_forecast_event(
+            "forecast.rejected_oversized", reason="history_days_per_product",
+            observed_count=max(submitted_history_days), configured_limit=MAX_HISTORY_DAYS_PER_PRODUCT,
+        )
+        raise HTTPException(status_code=413, detail=f"Forecast history exceeds the maximum of {MAX_HISTORY_DAYS_PER_PRODUCT} days per product.")
+    if sum(submitted_history_days) > MAX_TOTAL_HISTORY_DAYS:
+        _emit_forecast_event(
+            "forecast.rejected_oversized", reason="aggregate_history_days",
+            observed_count=sum(submitted_history_days), configured_limit=MAX_TOTAL_HISTORY_DAYS,
+        )
+        raise HTTPException(status_code=413, detail=f"Forecast request exceeds the maximum aggregate history workload of {MAX_TOTAL_HISTORY_DAYS} product-days.")
     prepared_sale_count = sum(
         row.saleCount for series in dataset.products for row in series.observations
     )

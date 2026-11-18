@@ -464,7 +464,7 @@ def _utc_date_str(value: Any) -> str | None:
 def _normalize_stock_events(
     events: Sequence[StockEventInput | Mapping[str, Any]] | None,
 ) -> list[StockEventInput]:
-    """Parse and validate incoming stock events safely without raising on minor discrepancies."""
+    """Parse all supplied evidence; malformed records fail the request explicitly."""
     if not events:
         return []
     normalized: list[StockEventInput] = []
@@ -476,33 +476,41 @@ def _normalize_stock_events(
         elif isinstance(item, Mapping):
             try:
                 evt = StockEventInput(**dict(item))
-            except Exception:
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Malformed stock event evidence") from exc
+        else:
+            raise ValueError("Stock event evidence must be a mapping or StockEventInput")
+        if evt.createdAt is not None and _utc_date_str(evt.createdAt) is None:
+            raise ValueError("Stock event evidence contains an invalid timestamp")
+        if evt.id is not None:
+            evt_id_str = str(evt.id)
+            if evt_id_str in seen_ids:
                 continue
-        if evt is not None:
-            if evt.id is not None:
-                evt_id_str = str(evt.id)
-                if evt_id_str in seen_ids:
-                    continue
-                seen_ids.add(evt_id_str)
-            normalized.append(evt)
+            seen_ids.add(evt_id_str)
+        normalized.append(evt)
     return normalized
 
 
 def _normalize_inventory_snapshots(
     snapshots: Sequence[InventorySnapshotInput | Mapping[str, Any]] | None,
 ) -> list[InventorySnapshotInput]:
-    """Parse and validate incoming inventory snapshots safely."""
+    """Parse all supplied snapshots; malformed records fail explicitly."""
     if not snapshots:
         return []
     normalized: list[InventorySnapshotInput] = []
     for item in snapshots:
         if isinstance(item, InventorySnapshotInput):
-            normalized.append(item)
+            snapshot = item
         elif isinstance(item, Mapping):
             try:
-                normalized.append(InventorySnapshotInput(**dict(item)))
-            except Exception:
-                continue
+                snapshot = InventorySnapshotInput(**dict(item))
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Malformed inventory snapshot evidence") from exc
+        else:
+            raise ValueError("Inventory snapshot evidence must be a mapping or InventorySnapshotInput")
+        if snapshot.asOfDate is not None and _utc_date_str(snapshot.asOfDate) is None:
+            raise ValueError("Inventory snapshot evidence contains an invalid timestamp")
+        normalized.append(snapshot)
     return normalized
 
 

@@ -9,7 +9,7 @@ Adheres strictly to Task 4 specifications:
 """
 
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from app.schemas.dataset import PreparedDemandDataset
 
@@ -24,7 +24,7 @@ class StockEventInput(BaseModel):
     eventType: str = Field(
         description="Type of stock movement: 'STOCK_IN', 'STOCK_OUT', 'SALE', 'RETURN', etc."
     )
-    quantity: int = Field(ge=1, description="Quantity moved (must be >= 1)")
+    quantity: StrictInt = Field(ge=1, description="Quantity moved (must be >= 1)")
     reason: str | None = Field(default=None, description="Optional description or note")
     createdAt: str | None = Field(
         default=None, description="UTC timestamp of the event (YYYY-MM-DD HH:MM:SS or ISO-8601)"
@@ -37,9 +37,9 @@ class InventorySnapshotInput(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     productId: str
-    quantity: int = Field(ge=0, description="On-hand stock quantity")
-    reservedQuantity: int = Field(default=0, ge=0, description="Allocated or reserved stock")
-    reorderLevel: int | None = Field(
+    quantity: StrictInt = Field(ge=0, description="On-hand stock quantity")
+    reservedQuantity: StrictInt = Field(default=0, ge=0, description="Allocated or reserved stock")
+    reorderLevel: StrictInt | None = Field(
         default=None,
         ge=0,
         description="Configured reorder point from Express inventory, if present",
@@ -146,7 +146,7 @@ class StockoutDetectionRequest(BaseModel):
         default_factory=list,
         description="Current or historical on-hand inventory snapshots from GET /api/inventory.",
     )
-    baselineWindowDays: int = Field(
+    baselineWindowDays: StrictInt = Field(
         default=14,
         ge=1,
         le=365,

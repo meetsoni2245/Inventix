@@ -9,8 +9,11 @@ gates. No database or public API contract is involved.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import argparse
+import json
 import math
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from benchmarks.retail_acceptance_gates import IntegratedAcceptanceGatesReport, evaluate_acceptance_gates
@@ -218,3 +221,50 @@ def evaluate_qualified_retail_models(
 
 
 __all__ = ["RetailEvaluationPipelineResult", "evaluate_qualified_retail_models"]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the offline evaluation pipeline on an explicitly qualified JSON input."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", required=True, help="JSON file containing a list of raw daily evidence rows")
+    parser.add_argument("--output", required=True, help="New JSON report path; existing files are never overwritten")
+    parser.add_argument("--horizon", type=int, default=7)
+    parser.add_argument("--holdout-days", type=int, default=56)
+    parser.add_argument("--candidate-models", nargs="+", default=["moving_average", "seasonal_naive"])
+    parser.add_argument("--bootstrap-replicates", type=int, default=2000)
+    parser.add_argument("--bootstrap-seed", type=int, default=7308)
+    parser.add_argument("--confidence-level", type=float, default=0.95)
+    parser.add_argument("--min-paired-products", type=int, default=5)
+    args = parser.parse_args(argv)
+    input_path, output_path = Path(args.input), Path(args.output)
+    with input_path.open("r", encoding="utf-8") as source:
+        records = json.load(source)
+    if not isinstance(records, list) or any(not isinstance(row, dict) for row in records):
+        parser.error("input JSON must be a list of daily evidence objects")
+    result = evaluate_qualified_retail_models(
+        records,
+        horizon=args.horizon,
+        holdout_days=args.holdout_days,
+        candidate_models=tuple(args.candidate_models),
+        bootstrap_replicates=args.bootstrap_replicates,
+        bootstrap_seed=args.bootstrap_seed,
+        confidence_level=args.confidence_level,
+        min_paired_products=args.min_paired_products,
+    )
+    report = {
+        "evaluation_settings": dict(result.evaluation_settings),
+        "qualification_backtest": result.qualification_backtest.model_dump(mode="json"),
+        "aggregate_evaluation": result.aggregate_evaluation.model_dump(mode="json"),
+        "statistical_evaluation": result.statistical_evaluation.model_dump(mode="json"),
+        "acceptance_gates": result.acceptance_gates.model_dump(mode="json"),
+    }
+    serialized = json.dumps(report, indent=2, sort_keys=True, allow_nan=False)
+    # Exclusive creation protects user artifacts and makes each evidence output immutable.
+    with output_path.open("x", encoding="utf-8", newline="\n") as destination:
+        destination.write(serialized)
+        destination.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
