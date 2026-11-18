@@ -134,6 +134,7 @@ class ModelSelectionResult:
     ranking: Sequence[ModelRankingEntry]
     explanation: str
     fallback_model: ModelName | None
+    forecast_run_id: str | None = None
 
 # ---------------------------------------------------------------------------
 # Helper functions

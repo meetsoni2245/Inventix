@@ -1,7 +1,50 @@
 """Demand forecasting FastAPI routes."""
 
-import math
 import logging
+import math
+import os
+from datetime import datetime, timezone, timedelta
+from uuid import uuid4
+
+# Feature flag to enforce watermark validation. Default off for backward compatibility.
+ENFORCE_WATERMARK = os.getenv("ENFORCE_WATERMARK", "false").lower() == "true"
+
+def _validate_watermark(payload: "ForecastRequest", notes: list[str]) -> None:
+    """Validate watermark consistency without asserting upstream completeness."""
+    ts = payload.watermark_timestamp
+    if ts is None:
+        if ENFORCE_WATERMARK:
+            raise HTTPException(status_code=422, detail="watermark_timestamp is required when ENFORCE_WATERMARK is enabled.")
+        notes.append("No sales watermark supplied; feed completeness is unknown.")
+        if payload.is_final is True:
+            raise HTTPException(status_code=422, detail="is_final cannot be true without a watermark_timestamp.")
+        return
+    notes.append(
+        "Watermark and finality are caller-supplied metadata; the upstream backend owns "
+        "authoritative sales-feed completeness and revision guarantees."
+    )
+    if ts.tzinfo is None or ts.utcoffset() is None:
+        raise HTTPException(status_code=422, detail="watermark_timestamp must be timezone-aware.")
+    watermark_utc = ts.astimezone(timezone.utc)
+    if watermark_utc > datetime.now(timezone.utc) + timedelta(seconds=30):
+        raise HTTPException(status_code=422, detail="watermark_timestamp cannot be in the future.")
+    if ENFORCE_WATERMARK and payload.is_final is None:
+        raise HTTPException(status_code=422, detail="is_final is required when ENFORCE_WATERMARK is enabled.")
+    if payload.is_final is not True:
+        notes.append("Sales feed is not certified final; watermark does not establish completeness.")
+    for record in payload.sales or []:
+        raw = record.get("soldAt", record.get("sold_at"))
+        if raw is None:
+            continue
+        try:
+            sold_at = raw if isinstance(raw, datetime) else datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail="sales record soldAt must be an ISO8601 datetime.") from exc
+        if sold_at.tzinfo is None or sold_at.utcoffset() is None:
+            raise HTTPException(status_code=422, detail="sales record soldAt must be timezone-aware.")
+        if sold_at.astimezone(timezone.utc) > watermark_utc:
+            raise HTTPException(status_code=422, detail="sales record occurs after watermark_timestamp.")
+
 import time
 from datetime import date, timedelta
 from dataclasses import replace
@@ -204,6 +247,10 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
     Accepts pre-aggregated Task 2 dataset or raw sales records.
     Keeps route handler thin by delegating all logic to the forecasting service.
     """
+    forecast_run_id = str(uuid4())
+    notes: list[str] = []
+    _validate_watermark(payload, notes)
+
     started = time.perf_counter()
     sales_record_count = len(payload.sales or [])
     if sales_record_count > MAX_SALES_RECORDS:
@@ -325,7 +372,10 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
         missing_date_policy=effective_missing_date_policy,
         run_evaluation=payload.runEvaluation,
         eval_horizon_days=payload.evalHorizonDays,
+        forecast_run_id=forecast_run_id,
     )
+    # Keep the operation identity authoritative even when a service adapter is mocked.
+    response = response.model_copy(update={"forecast_run_id": forecast_run_id})
 
     advanced_forecasts = []
     candidate_failure_count = 0
@@ -343,6 +393,7 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
                 eval_horizon_days=payload.evalHorizonDays,
                 window_days=payload.windowDays,
                 missing_date_policy=effective_missing_date_policy,
+                forecast_run_id=forecast_run_id,
             )
             warnings.extend(result.notes or [])
         except Exception:
@@ -357,7 +408,7 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
                 advanced_points = [
                     DailyForecastPoint.model_validate(
                         point.model_dump() if hasattr(point, "model_dump") else point
-                    )
+                    ).model_copy(update={"forecast_run_id": forecast_run_id})
                     for point in result.predictions
                 ]
                 expected_dates = [point.date for point in baseline.predictions]
@@ -409,6 +460,7 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
             }
             if any(value is not None for value in metrics.values()):
                 advanced_evaluation = AdvancedEvaluationSummary(
+                    forecast_run_id=forecast_run_id,
                     primaryMetric=(
                         result.primary_metric
                         if result.primary_metric in {"wape", "mae", "rmse"}
@@ -438,13 +490,14 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
                     "advancedEvaluation": advanced_evaluation,
                     "fallbackUsed": fallback_used,
                     "warnings": warnings,
+                    "forecast_run_id": forecast_run_id,
                 }
             )
         )
 
     final_response = response.model_copy(update={
         "forecasts": advanced_forecasts,
-        "notes": [*response.notes, *dataset.notes],
+        "notes": [*response.notes, *dataset.notes, *notes],
         "missingDatePolicy": effective_missing_date_policy,
     })
     model_counts: dict[str, int] = {}

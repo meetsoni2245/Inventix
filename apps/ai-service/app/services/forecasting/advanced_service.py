@@ -7,8 +7,9 @@ series, and returns a structured result.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, List, Literal, Mapping, Sequence
+from uuid import uuid4
 
 import pandas as pd
 
@@ -74,6 +75,7 @@ class AdvancedForecastResult:
     predictions: List[DailyForecastPoint]
     notes: List[str] | None = None
     candidate_failure_count: int = 0
+    forecast_run_id: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -89,6 +91,7 @@ def _dispatch_full_model(
     missing_date_policy: Literal["impute_zero", "exclude"],
     censor_confirmed_stockouts: bool,
     censor_suspected_stockouts: bool,
+    forecast_run_id: str | None = None,
 ) -> List[DailyForecastPoint]:
     """Execute a model on the full eligible history.
 
@@ -103,6 +106,7 @@ def _dispatch_full_model(
             window_days=window_days,
             missing_date_policy=missing_date_policy,
             run_evaluation=False,
+            forecast_run_id=forecast_run_id,
         )
         return resp.forecasts[0].predictions if resp.forecasts else []
 
@@ -169,6 +173,7 @@ def forecast_product_advanced(
     censor_confirmed_stockouts: bool = True,
     censor_suspected_stockouts: bool = False,
     min_successful_folds: int = 2,
+    forecast_run_id: str | None = None,
 ) -> AdvancedForecastResult:
     """Run the full advanced forecasting pipeline for a single product.
 
@@ -181,6 +186,7 @@ def forecast_product_advanced(
     stockout metadata, so its predictions may include zero‑sales days during
     stockout periods.
     """
+    forecast_run_id = forecast_run_id or str(uuid4())
     # Regularize once and share this immutable full-history frame with evaluation
     # and final fitting. Fold-specific slices remain constructed by the evaluator.
     reg_df: pd.DataFrame = regularize_daily_series(
@@ -207,12 +213,14 @@ def forecast_product_advanced(
         censor_confirmed_stockouts=censor_confirmed_stockouts,
         censor_suspected_stockouts=censor_suspected_stockouts,
         stockout_periods=stockout_periods,
+        forecast_run_id=forecast_run_id,
         )
 
     # 2️⃣ Champion selection (policy lives in ``selector.select_champion``)
     selection: ModelSelectionResult = select_champion(
         evaluation, min_successful_folds=min_successful_folds
     )
+    selection = replace(selection, forecast_run_id=forecast_run_id)
 
     # 3️⃣ Determine which model (if any) should be used for the final forecast
     model_to_use: str | None = selection.selected_model or selection.fallback_model
@@ -232,7 +240,12 @@ def forecast_product_advanced(
             missing_date_policy=missing_date_policy,
             censor_confirmed_stockouts=censor_confirmed_stockouts,
             censor_suspected_stockouts=censor_suspected_stockouts,
+            forecast_run_id=forecast_run_id,
         )
+    predictions = [
+        point.model_copy(update={"forecast_run_id": forecast_run_id})
+        for point in predictions
+    ]
 
     # 6️⃣ Assemble the result dataclass
     return AdvancedForecastResult(
@@ -249,4 +262,5 @@ def forecast_product_advanced(
         candidate_failure_count=sum(
             model.status == "failed" for model in evaluation.models.values()
         ),
+        forecast_run_id=evaluation.forecast_run_id,
     )

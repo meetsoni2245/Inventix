@@ -117,4 +117,10 @@ def test_advanced_path_regularizes_full_history_once_and_keeps_forecast_semantic
     assert optimized.fallback_model == reference_selection.fallback_model
     assert optimized.aggregate_metrics == reference_selection.aggregate_metrics
     assert optimized.comparable_fold_count == reference_selection.comparable_fold_count
-    assert optimized.predictions == reference_predictions
+    assert [
+        (point.date, point.predictedQuantity, point.predictedQuantityFloat)
+        for point in optimized.predictions
+    ] == [
+        (point.date, point.predictedQuantity, point.predictedQuantityFloat)
+        for point in reference_predictions
+    ]

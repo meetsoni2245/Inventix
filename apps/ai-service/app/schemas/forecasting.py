@@ -11,9 +11,10 @@ Strictly adheres to Task 3 requirements:
   using chronological holdout dates.
 """
 
-from datetime import date as CalendarDate
+from datetime import date as CalendarDate, datetime, timezone
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictInt, field_validator
+from uuid import uuid4
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictBool, StrictInt, field_validator
 
 from app.schemas.dataset import PreparedDemandDataset
 
@@ -46,6 +47,8 @@ class DailyForecastPoint(BaseModel):
     """Daily forecast quantity for a single future calendar date."""
 
     model_config = ConfigDict(extra="forbid")
+
+    forecast_run_id: str | None = Field(default=None, exclude=True)
 
     date: str = Field(description="Future UTC calendar date formatted as YYYY-MM-DD")
     predictedQuantity: int = Field(
@@ -80,6 +83,8 @@ class EvaluationMetrics(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    forecast_run_id: str | None = Field(default=None, exclude=True)
+
     mae: FiniteFloat = Field(ge=0.0, description="Mean Absolute Error")
     rmse: FiniteFloat = Field(ge=0.0, description="Root Mean Squared Error")
     wape: FiniteFloat | None = Field(
@@ -108,6 +113,8 @@ class ModelEvaluationComparison(BaseModel):
     """Comparison between the selected model and the last-observation-naive baseline."""
 
     model_config = ConfigDict(extra="forbid")
+
+    forecast_run_id: str | None = Field(default=None, exclude=True)
 
     status: Literal["evaluated", "insufficient_history", "no_holdout_observations"]
     evaluated: bool = Field(
@@ -151,6 +158,8 @@ class AdvancedEvaluationSummary(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    forecast_run_id: str | None = Field(default=None, exclude=True)
+
     primaryMetric: Literal["wape", "mae", "rmse"] | None = None
     mae: FiniteFloat | None = Field(default=None, ge=0.0)
     rmse: FiniteFloat | None = Field(default=None, ge=0.0)
@@ -163,6 +172,8 @@ class ProductForecast(BaseModel):
     """Per-product demand forecast and chronological evaluation."""
 
     model_config = ConfigDict(extra="forbid")
+
+    forecast_run_id: str | None = Field(default=None, exclude=True)
 
     productId: str
     status: Literal["ready", "limited_history", "intermittent_demand", "insufficient_history"]
@@ -221,6 +232,16 @@ class ProductForecast(BaseModel):
 
 
 class ForecastRequest(BaseModel):
+    """Request payload for demand forecasting, now with optional watermark evidence.
+
+    The `watermark_timestamp` is a timezone‑aware UTC datetime supplied by the backend
+    that marks the latest point in the sales feed considered complete.  The `is_final`
+    flag indicates whether the feed is final (no further sales will be added).
+    Both fields are optional and subject to validation when the feature flag
+    `ENFORCE_WATERMARK` is enabled.
+    """
+    # Existing fields remain unchanged; new fields are inserted after `sales`.
+
     """Request payload for demand forecasting."""
 
     model_config = ConfigDict(extra="ignore")
@@ -233,6 +254,17 @@ class ForecastRequest(BaseModel):
         default=None,
         description="Raw or cleaned sales records to be prepared via Task 2 dataset preparation.",
     )
+
+    # Watermark fields – optional evidence from backend about feed completeness.
+    watermark_timestamp: datetime | None = Field(
+        default=None,
+        description="UTC timezone‑aware timestamp indicating the latest sales record considered complete.",
+    )
+    is_final: StrictBool | None = Field(
+        default=None,
+        description="Flag indicating whether the sales feed is final (no further records will arrive).",
+    )
+
     stockEvents: list[dict[str, Any]] = Field(
         default_factory=list,
         description=(
@@ -277,12 +309,27 @@ class ForecastRequest(BaseModel):
         description="Holdout window size in calendar days for chronological evaluation.",
     )
 
+    @field_validator("watermark_timestamp")
+    @classmethod
+    def require_aware_watermark(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("watermark_timestamp must be timezone-aware")
+        return value
+
+
+
 
 class DemandForecastResponse(BaseModel):
-    """Complete multi-product forecast response."""
+    """Complete multi-product forecast response for one generated run."""
 
     model_config = ConfigDict(extra="forbid")
 
+    # Internal run identity preserves legacy wire serialization until an API
+    # contract version explicitly exposes these additive fields.
+    forecast_run_id: str = Field(default_factory=lambda: str(uuid4()), exclude=True)
+    generation_timestamp: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc), exclude=True
+    )
     timezone: Literal["UTC"] = "UTC"
     dateGrain: Literal["calendar-day"] = "calendar-day"
     productCount: int
