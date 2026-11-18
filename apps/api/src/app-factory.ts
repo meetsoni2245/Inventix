@@ -48,11 +48,19 @@ export function createApp(dependencies: AppDependencies) {
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/health', async (_req, res) => {
-    if (dependencies.healthCheck && !(await dependencies.healthCheck())) {
+    try {
+      if (dependencies.healthCheck && !(await dependencies.healthCheck())) {
+        res.status(503).json({ status: 'unavailable', service: 'inventix-api' });
+        return;
+      }
+      res.json({ status: 'ok', service: 'inventix-api' });
+    } catch (error) {
+      console.error(
+        'Health check error:',
+        error instanceof Error ? error.message : 'unknown error'
+      );
       res.status(503).json({ status: 'unavailable', service: 'inventix-api' });
-      return;
     }
-    res.json({ status: 'ok', service: 'inventix-api' });
   });
 
   app.use('/api', dependencies.apiRouter);

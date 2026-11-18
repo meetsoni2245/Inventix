@@ -2,7 +2,6 @@
 import { sql } from 'drizzle-orm';
 import {
   pgTable,
-  pgView,
   uuid,
   varchar,
   integer,
@@ -21,16 +20,20 @@ const uuidDefault = () => sql`gen_random_uuid()`;
 // -----------------------------------------------------------
 // Users
 // -----------------------------------------------------------
-export const users = pgTable('users', {
-  id: uuid('id').primaryKey().default(uuidDefault()),
-  name: varchar('name', { length: 255 }).notNull(),
-  email: varchar('email', { length: 255 }).notNull().unique(),
-  passwordHash: varchar('password_hash', { length: 255 }).notNull(),
-  role: varchar('role', { length: 50 }).notNull().default('user'),
-  isActive: boolean('is_active').notNull().default(false),
-  createdAt: timestamp('created_at').notNull().default(sql`CURRENT_TIMESTAMP`),
-  updatedAt: timestamp('updated_at').notNull().default(sql`CURRENT_TIMESTAMP`),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').primaryKey().default(uuidDefault()),
+    name: varchar('name', { length: 255 }).notNull(),
+    email: varchar('email', { length: 255 }).notNull(),
+    passwordHash: varchar('password_hash', { length: 255 }).notNull(),
+    role: varchar('role', { length: 50 }).notNull().default('user'),
+    isActive: boolean('is_active').notNull().default(false),
+    createdAt: timestamp('created_at').notNull().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: timestamp('updated_at').notNull().default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [uniqueIndex('users_email_unique').on(table.email)]
+);
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 
@@ -632,18 +635,3 @@ export const replenishments = pgTable(
 );
 export type Replenishment = typeof replenishments.$inferSelect;
 export type NewReplenishment = typeof replenishments.$inferInsert;
-
-// -----------------------------------------------------------
-// Sales Compatibility View (declaration only; view SQL not deployed in this phase)
-// -----------------------------------------------------------
-export const sales = pgView('sales', {
-  id: uuid('id').primaryKey(),
-  organizationId: uuid('organization_id').notNull(),
-  productId: uuid('product_id').notNull(),
-  quantity: integer('quantity').notNull(),
-  unitPriceInCents: integer('unit_price_in_cents').notNull(),
-  totalPriceInCents: integer('total_price_in_cents').notNull(),
-  soldAt: timestamp('sold_at').notNull(),
-  createdAt: timestamp('created_at').notNull(),
-}).existing();
-export type Sale = typeof sales.$inferSelect;

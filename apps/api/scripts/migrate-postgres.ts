@@ -1,11 +1,15 @@
 import { resolve } from 'node:path';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { db, closePostgresPool } from '../src/db/postgres';
+import { closePostgresPool, withAdminAdvisoryLock } from '../src/db/postgres';
+
+const POSTGRES_MIGRATION_LOCK_ID = 731941202;
 
 async function runMigration(): Promise<void> {
   try {
-    await migrate(db, {
-      migrationsFolder: resolve(__dirname, '..', 'drizzle', 'pg'),
+    await withAdminAdvisoryLock(POSTGRES_MIGRATION_LOCK_ID, async (adminDb) => {
+      await migrate(adminDb, {
+        migrationsFolder: resolve(__dirname, '..', 'drizzle', 'pg'),
+      });
     });
     console.log('PostgreSQL migrations completed successfully.');
   } finally {

@@ -21,14 +21,11 @@ import { createPostgresReplenishmentRouter } from '../modules/replenishment/post
 import { createPostgresReplenishmentService } from '../modules/replenishment/postgres';
 import { createPostgresReturnsRouter } from '../modules/returns/postgres-routes';
 import { createPostgresReturnsService } from '../modules/returns/postgres';
+import { createPostgresPurchaseOrderRouter } from '../modules/purchase-orders/postgres-routes';
+import { createPostgresPurchaseOrderService } from '../modules/purchase-orders/postgres';
 import { authenticatePostgres } from '../middleware/auth-postgres';
 import { createRequirePostgresOrganizationContext } from '../middleware/organization-context-postgres';
 import { checkPostgresHealth } from '../db/postgres';
-
-const unavailableBusinessRouter = Router();
-unavailableBusinessRouter.use((_req, res) => {
-  res.status(503).json({ error: { message: 'This business module is not available on the PostgreSQL migration boundary' } });
-});
 
 const router = Router();
 const requireOrganizationContext = createRequirePostgresOrganizationContext();
@@ -44,7 +41,7 @@ router.use('/ai', authenticatePostgres, requireOrganizationContext, createPostgr
 router.use('/forecasts', authenticatePostgres, requireOrganizationContext, createPostgresForecastRouter(createPostgresForecastService()));
 router.use('/replenishments', authenticatePostgres, requireOrganizationContext, createPostgresReplenishmentRouter(createPostgresReplenishmentService()));
 router.use('/returns', authenticatePostgres, requireOrganizationContext, createPostgresReturnsRouter(createPostgresReturnsService()));
-router.use('/purchase-orders', authenticatePostgres, requireOrganizationContext, unavailableBusinessRouter);
+router.use('/purchase-orders', authenticatePostgres, requireOrganizationContext, createPostgresPurchaseOrderRouter(createPostgresPurchaseOrderService()));
 
 export default router;
 export { checkPostgresHealth as databaseHealthCheck };

@@ -1,31 +1,54 @@
 # Database Design
 
-## Current implementation status (2026-11-04)
+## Current implementation status (2026-11-17)
 
-The Drizzle schema in `apps/api/src/db/schema.ts` is authoritative. The database is SQLite in the
-current Compose deployment, persisted by mounting `./database` at `/app/database` in the API
-container.
+The API runtime uses PostgreSQL 16 with Drizzle ORM. The authoritative runtime schema is
+`apps/api/src/db/schema.pg.ts`, and the checked-in PostgreSQL migrations are in
+`apps/api/drizzle/pg/`. API startup obtains a PostgreSQL advisory lock, applies pending migrations,
+provisions the optional first-run administrator, and only then starts listening.
 
-### Organization foundation and scoped records
+The separate SQLite schema in `apps/api/src/db/schema.ts` remains for legacy scripts, import work,
+and the existing SQLite-backed test suite. It is not the API runtime schema. The API requires a
+PostgreSQL `DATABASE_URL` and does not silently fall back to SQLite.
 
-`organizations`, `organization_memberships`, `locations`, and
-`organization_audit_events` are implemented. Membership roles are `Owner`, `Manager`, and `Staff`;
-membership status is `active` or `removed`. The schema enforces valid role/status values and a
-partial unique index for an active `(organization_id, user_id)` membership.
+## Organization foundation and tenant-scoped records
 
-`products` and `suppliers` include nullable `organization_id` references. Product SKU uniqueness
-is scoped to `(organization_id, sku)` and barcode uniqueness remains global. Tenant-aware API
-repositories scope these records with verified organization context. `inventory`, `sales`,
-`stock_events`, `purchase_orders`, `returns`, `forecasts`, and `replenishments` remain connected
-through product/supplier foreign keys rather than each carrying an organization column. Their
-tenant behavior therefore depends on the owning product/supplier checks in the relevant repository
-and service paths; this is not equivalent to a complete database-level same-tenant constraint
-model.
+The PostgreSQL schema contains 19 tables: `users`, `organizations`,
+`organization_memberships`, `locations`, `organization_audit_events`, `products`, `inventory`,
+`suppliers`, `purchase_orders`, `purchase_order_items`, `purchase_order_receipts`,
+`purchase_order_receipt_items`, `sale_transactions`, `sale_items`, `sale_idempotency_keys`,
+`returns`, `stock_events`, `forecasts`, and `replenishments`.
 
-### Operational limitations
+Organization membership roles are `Owner`, `Manager`, and `Staff`; membership status is `active`
+or `removed`. The schema constrains valid role/status values and enforces one active membership
+for each `(organization_id, user_id)` pair.
 
-SQLite foreign keys and migration execution must be validated in the target environment. A volume
-mount is persistence, not backup, replication, high availability, or a multi-writer strategy.
+Business records carry an `organization_id`. Product SKU and barcode uniqueness are scoped to an
+organization. Inventory references products through the composite `(organization_id, product_id)`
+key, and location references use the same organization scope. Sales line items, stock events,
+returns, forecasts, and replenishments also use organization-scoped product relationships. Sale
+idempotency keys are unique within an organization and link back to the corresponding sale
+transaction.
+
+These relational constraints complement application authorization. The PostgreSQL schema does
+not enable row-level security (RLS); tenant isolation must not be described as database-native RLS.
+
+## PostgreSQL testing
+
+The normal API test command continues to run the existing SQLite-oriented unit/integration suite.
+Real PostgreSQL integration tests are separate and use the dedicated `inventix_test` database and
+restricted `inventix_test_user` role. See
+[`docs/testing/postgres-integration-tests.md`](testing/postgres-integration-tests.md) for setup
+and execution instructions. The PostgreSQL test guard does not fall back to the application
+`DATABASE_URL`.
+
+## Legacy data and operational limitations
+
+SQLite database files and import utilities are retained. Do not delete or overwrite them as part
+of PostgreSQL test setup. A production data migration requires its own verified backup, mapping,
+cutover, reconciliation, and recovery procedure; the existence of PostgreSQL migrations alone does
+not prove that every legacy SQLite record has been imported.
+
 The migration and decision documents under `docs/architecture/` and `docs/security/` retain
-historical/proposed material; they should not be read as proof that every proposed tenant migration
-or database invariant has been deployed.
+historical/proposed material. Read them as design and governance context, not as proof that every
+proposal in those documents is deployed in the current PostgreSQL schema.

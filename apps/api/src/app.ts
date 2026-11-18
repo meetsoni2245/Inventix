@@ -5,9 +5,16 @@ import { createApp } from './app-factory';
 
 const loadModule = createRequire(__filename);
 
-if (getDatabaseDriver(env.DATABASE_URL) !== 'postgres') {
+const cloudSqlConfig = {
+  host: env.SQL_HOST,
+  database: env.SQL_DB_NAME,
+  user: env.SQL_USER,
+  password: env.SQL_PASSWORD,
+};
+
+if (getDatabaseDriver(env.DATABASE_URL, cloudSqlConfig) !== 'postgres') {
   throw new Error(
-    'The API runtime requires a PostgreSQL DATABASE_URL. SQLite remains available only to legacy modules and tests.'
+    'The API runtime requires PostgreSQL configuration via Cloud SQL (SQL_HOST, SQL_DB_NAME, SQL_USER, SQL_PASSWORD) or DATABASE_URL.'
   );
 }
 

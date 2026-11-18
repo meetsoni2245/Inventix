@@ -8,6 +8,7 @@
     "packages/*"
   ],
   "scripts": {
+    "dev": "npm run dev --workspace=apps/web",
     "dev:web": "npm run dev --workspace=apps/web",
     "dev:api": "npm run dev:api:dev",
     "dev:ai": "cd /d apps\\ai-service && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 8000",

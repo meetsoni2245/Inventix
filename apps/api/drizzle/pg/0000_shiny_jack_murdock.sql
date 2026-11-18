@@ -151,8 +151,7 @@ CREATE TABLE "purchase_order_receipts" (
 	"total_received_quantity" integer NOT NULL,
 	"accepted_quantity" integer NOT NULL,
 	"rejected_quantity" integer NOT NULL,
-	CONSTRAINT "po_receipt_unique" UNIQUE("purchase_order_id", "delivery_number"),
-	CONSTRAINT "receipt_quantity_sum" CHECK ("purchase_order_receipts"."accepted_quantity" + "purchase_order_receipts"."rejected_quantity" = "purchase_order_receipts"."total_received_quantity"),
+	CONSTRAINT "receipt_quantity_sum" CHECK ("purchase_order_receipts"."accepted_quantity"::bigint + "purchase_order_receipts"."rejected_quantity"::bigint = "purchase_order_receipts"."total_received_quantity"::bigint),
 	CONSTRAINT "receipt_quantities_nonnegative" CHECK ("purchase_order_receipts"."total_received_quantity" >= 0 AND "purchase_order_receipts"."accepted_quantity" >= 0 AND "purchase_order_receipts"."rejected_quantity" >= 0)
 );
 --> statement-breakpoint
@@ -281,6 +280,8 @@ CREATE UNIQUE INDEX "po_items_org_id_unique" ON "purchase_order_items" USING btr
 --> statement-breakpoint
 CREATE UNIQUE INDEX "po_receipts_org_id_unique" ON "purchase_order_receipts" USING btree ("organization_id","id");
 --> statement-breakpoint
+CREATE UNIQUE INDEX "po_receipt_unique" ON "purchase_order_receipts" USING btree ("purchase_order_id","delivery_number");
+--> statement-breakpoint
 CREATE INDEX "sale_transactions_org_created_idx" ON "sale_transactions" USING btree ("organization_id","created_at");
 --> statement-breakpoint
 CREATE UNIQUE INDEX "sale_transactions_org_id_unique" ON "sale_transactions" USING btree ("organization_id","id");
@@ -313,7 +314,7 @@ ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_event
 --> statement-breakpoint
 ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_actor_user_id_users_id_fk" FOREIGN KEY ("actor_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
 --> statement-breakpoint
-ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_target_membership_id_organization_memberships_id_fk" FOREIGN KEY ("organization_id", "target_membership_id") REFERENCES "public"."organization_memberships"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
+ALTER TABLE "organization_audit_events" ADD CONSTRAINT "organization_audit_events_org_membership_fk" FOREIGN KEY ("organization_id", "target_membership_id") REFERENCES "public"."organization_memberships"("organization_id", "id") ON DELETE restrict ON UPDATE no action;
 --> statement-breakpoint
 ALTER TABLE "products" ADD CONSTRAINT "products_organization_id_organizations_id_fk" FOREIGN KEY ("organization_id") REFERENCES "public"."organizations"("id") ON DELETE no action ON UPDATE no action;
 --> statement-breakpoint

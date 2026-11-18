@@ -67,7 +67,45 @@ export const receivePurchaseOrderSchema = z.object({
   }
 });
 
+export const postgresUpdatePurchaseOrderSchema = updatePurchaseOrderSchema.extend({
+  supplierId: z.string().uuid('Supplier ID must be a valid UUID').optional(),
+  productId: z.string().uuid('Product ID must be a valid UUID').optional(),
+  expectedAt: z.string().nullable().optional(),
+});
+
+export const postgresReceivePurchaseOrderSchema = z
+  .object({
+    items: z
+      .array(receivePurchaseOrderItemSchema)
+      .min(1, 'At least one receipt item is required')
+      .optional(),
+    locationId: z.string().uuid('Location ID must be a valid UUID').optional(),
+    deliveryNumber: z
+      .number()
+      .int()
+      .min(1, 'Delivery number must be >= 1')
+      .max(2_147_483_647, 'Delivery number is outside the supported range')
+      .optional(),
+  })
+  .strict()
+  .superRefine((input, context) => {
+    if (!input.items) return;
+    const itemIds = new Set<string>();
+    for (const [index, item] of input.items.entries()) {
+      if (itemIds.has(item.purchaseOrderItemId)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['items', index, 'purchaseOrderItemId'],
+          message: 'A purchase order item may appear only once per receipt',
+        });
+      }
+      itemIds.add(item.purchaseOrderItemId);
+    }
+  });
+
 export type CreatePurchaseOrderInput = z.infer<typeof createPurchaseOrderSchema>;
 export type CreatePurchaseOrderItemInput = z.infer<typeof createPurchaseOrderItemSchema>;
 export type UpdatePurchaseOrderInput = z.infer<typeof updatePurchaseOrderSchema>;
 export type ReceivePurchaseOrderInput = z.infer<typeof receivePurchaseOrderSchema>;
+export type PostgresUpdatePurchaseOrderInput = z.infer<typeof postgresUpdatePurchaseOrderSchema>;
+export type PostgresReceivePurchaseOrderInput = z.infer<typeof postgresReceivePurchaseOrderSchema>;

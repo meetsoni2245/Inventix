@@ -35,7 +35,7 @@ Architecture
                     │               │                │
                     ▼               ▼                ▼
              ┌────────────┐  ┌─────────────┐  ┌─────────────┐
-             │   SQLite   │  │   Drizzle   │  │ AI Service  │
+             │ PostgreSQL │  │   Drizzle   │  │ AI Service  │
              │  Database  │  │     ORM     │  │   FastAPI   │
              └────────────┘  └─────────────┘  └─────────────┘
                                                    │
@@ -103,13 +103,13 @@ bcryptjs
 
 Database
 
-SQLite
+PostgreSQL 16 (API runtime)
 
 Drizzle ORM
 
-better-sqlite3
-
 Drizzle Kit
+
+SQLite / better-sqlite3 (legacy scripts and tests only)
 
 AI / Data Science
 
@@ -199,42 +199,37 @@ Authorization: Bearer <token>
 
 Database
 
-The Docker/API server runtime requires PostgreSQL with Drizzle ORM. SQLite modules remain
-for the legacy local scripts and test suite; the API server does not load them.
+The API runtime uses PostgreSQL 16 through Drizzle ORM. The authoritative PostgreSQL schema is
+`apps/api/src/db/schema.pg.ts`; checked-in migrations live in `apps/api/drizzle/pg/` and are
+applied under an advisory lock before the API starts listening. The runtime connection is
+provided by `DATABASE_URL`.
 
-Runtime database:
+The current PostgreSQL migrations create these 19 tables:
 
-database/inventix.db
+- `users`
+- `organizations`
+- `organization_memberships`
+- `locations`
+- `organization_audit_events`
+- `products`
+- `inventory`
+- `suppliers`
+- `purchase_orders`
+- `purchase_order_items`
+- `purchase_order_receipts`
+- `purchase_order_receipt_items`
+- `sale_transactions`
+- `sale_items`
+- `sale_idempotency_keys`
+- `returns`
+- `stock_events`
+- `forecasts`
+- `replenishments`
 
-Current tables:
-
-users
-
-organizations
-
-organization_memberships
-
-locations
-
-organization_audit_events
-
-products
-
-inventory
-
-sales
-
-stock_events
-
-suppliers
-
-purchase_orders
-
-returns
-
-forecasts
-
-replenishments
+The older SQLite schema (`apps/api/src/db/schema.ts`), `better-sqlite3`, SQLite migration/import
+utilities, and local SQLite database files are retained for legacy scripts, migration work, and
+the existing SQLite test suite. They are not the API runtime database and the API does not fall
+back to SQLite.
 
 Core Workflows
 
@@ -316,11 +311,11 @@ Express backend
 
 TypeScript configuration
 
-SQLite database
+PostgreSQL database (API runtime)
 
 Drizzle ORM
 
-Database migrations
+PostgreSQL database migrations
 
 JWT authentication
 
@@ -336,7 +331,7 @@ Stock-event tracking
 
 Supplier management
 
-Purchase-order CRUD
+Purchase-order legacy SQLite CRUD (PostgreSQL routes pending)
 
 Returns management
 
@@ -352,7 +347,7 @@ Code-quality tooling
 
 In Progress / Planned
 
-Purchase-order inventory receiving
+PostgreSQL purchase-order routes and inventory receiving
 
 Forecasting pipeline integration
 
@@ -515,9 +510,18 @@ npm run typecheck --prefix apps/api
 npm test --prefix apps/api
 ```
 
-The test command uses the dedicated `database/test-integration.db` path. It is not a production
-readiness or security-audit result; the in-memory rate limits and AI concurrency slots also require
-deployment review if the API is scaled beyond one process.
+The default test command uses the dedicated SQLite `database/test-integration.db` path for the
+legacy SQLite-backed suite. Real PostgreSQL integration tests run separately against a dedicated
+`inventix_test` database and restricted `inventix_test_user` role. Configure
+`INVENTIX_TEST_DATABASE_URL`, then run:
+
+```powershell
+npm run test:pg --workspace=apps/api
+```
+
+See `docs/testing/postgres-integration-tests.md` for database setup and safety requirements. Neither
+test command is a production-readiness or security-audit result; the in-memory rate limits and AI
+concurrency slots also require deployment review if the API is scaled beyond one process.
 
 ### 6. Stopping the Stack
 

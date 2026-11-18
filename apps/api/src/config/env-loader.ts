@@ -25,20 +25,22 @@ function validateDatabaseUrlAssignment(
   target: NodeJS.ProcessEnv,
   parsedValues: Record<string, string>
 ): void {
-  if (target.DATABASE_URL !== undefined || parsedValues.DATABASE_URL !== undefined) {
-    return;
-  }
+  for (const varName of ['DATABASE_URL', 'ADMIN_DATABASE_URL']) {
+    if (target[varName] !== undefined || parsedValues[varName] !== undefined) {
+      continue;
+    }
 
-  const malformedDeclaration = contents.split(/\r?\n/).some((line) => {
-    const candidate = line.trim();
-    return (
-      /^(?:export\s+)?DATABASE_URL(?:\s|$)/.test(candidate) &&
-      !/^(?:export\s+)?DATABASE_URL\s*(?:=|:)/.test(candidate)
-    );
-  });
+    const regexCandidate = new RegExp(`^(?:export\\s+)?${varName}(?:\\s|$)`);
+    const regexValid = new RegExp(`^(?:export\\s+)?${varName}\\s*(?:=|:)`);
 
-  if (malformedDeclaration) {
-    throw new Error(`Malformed DATABASE_URL assignment in environment file: ${filePath}`);
+    const malformedDeclaration = contents.split(/\r?\n/).some((line) => {
+      const candidate = line.trim();
+      return regexCandidate.test(candidate) && !regexValid.test(candidate);
+    });
+
+    if (malformedDeclaration) {
+      throw new Error(`Malformed ${varName} assignment in environment file: ${filePath}`);
+    }
   }
 }
 
