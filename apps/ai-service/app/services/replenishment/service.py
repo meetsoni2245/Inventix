@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import pandas as pd
@@ -51,10 +52,51 @@ GLOBAL_REPLENISHMENT_NOTES: tuple[str, ...] = (
         "and not censored without physical corroboration; missing sales are never invented."
     ),
     (
-        "When on-hand inventory snapshots are omitted, recommended quantities represent gross "
-        "projected demand over lead time plus planning horizon without netting current stock."
+        "Inventory snapshot freshness cannot be established from the available request contract; "
+        "actionable reorder quantities are withheld until a verified inventory position is available."
     ),
+    "Missing calendar dates are unknown and are excluded from observed-sales rate denominators.",
 )
+
+
+@dataclass(frozen=True)
+class ReplenishmentArithmetic:
+    """Transparent gross demand arithmetic and optional net quantity for known inventory."""
+
+    forecast_period_demand: float
+    cover_demand: float
+    safety_stock: int
+    gross_requirement: int
+    net_reorder_quantity: int | None
+
+
+def calculate_replenishment_arithmetic(
+    *, daily_demand: float, planning_horizon_days: int, lead_time_days: int,
+    safety_stock_days: int, current_available_stock: int | None,
+) -> ReplenishmentArithmetic:
+    """Calculate deterministic replenishment arithmetic for controlled inputs."""
+    if isinstance(daily_demand, bool) or not math.isfinite(float(daily_demand)) or float(daily_demand) < 0:
+        raise ValueError("daily_demand must be finite and non-negative")
+    _validate_replenishment_params(
+        planning_horizon_days, lead_time_days, safety_stock_days, baseline_window=1
+    )
+    if current_available_stock is not None and (
+        isinstance(current_available_stock, bool)
+        or not isinstance(current_available_stock, int)
+        or current_available_stock < 0
+    ):
+        raise ValueError("current_available_stock must be a non-negative integer or None")
+
+    rate = float(daily_demand)
+    horizon = round(rate * planning_horizon_days, 2)
+    cover = rate * (lead_time_days + planning_horizon_days)
+    safety_raw = rate * safety_stock_days
+    if not all(math.isfinite(value) for value in (horizon, cover, safety_raw)):
+        raise ValueError("replenishment arithmetic exceeds supported finite range")
+    safety = int(math.ceil(safety_raw))
+    gross = int(math.ceil(cover + safety))
+    net = max(0, gross - current_available_stock) if current_available_stock is not None else None
+    return ReplenishmentArithmetic(horizon, cover, safety, gross, net)
 
 
 def generate_replenishment_plan(
@@ -90,17 +132,12 @@ def generate_replenishment_plan(
     )
     stockout_analysis_by_id = {p.productId: p for p in stockout_res.products}
 
-    # Normalize inventory snapshots lookup
-    latest_snapshot_by_product = _latest_snapshots(inventory_snapshots)
-
     forecasts: list[StockoutAwareForecast] = []
     recommendations: list[ReplenishmentRecommendation] = []
 
     for series in dataset.products:
         product_id = series.productId
         stockout_analysis = stockout_analysis_by_id.get(product_id)
-        snapshot = latest_snapshot_by_product.get(product_id)
-
         # 2. Build Stockout-Aware Forecast
         forecast = _build_stockout_aware_forecast(
             series=series,
@@ -113,7 +150,6 @@ def generate_replenishment_plan(
         # 3. Build Advisory Replenishment Recommendation
         recommendation = _build_replenishment_recommendation(
             forecast=forecast,
-            snapshot=snapshot,
             planning_horizon_days=planning_horizon_days,
             lead_time_days=lead_time_days,
             safety_stock_days=safety_stock_days,
@@ -137,7 +173,7 @@ def _build_stockout_aware_forecast(
     planning_horizon_days: int,
     baseline_window_days: int,
 ) -> StockoutAwareForecast:
-    """Adjust demand rate by censoring confirmed and suspected stockout periods."""
+    """Withhold calendar demand when the request cannot establish complete daily observations."""
     if series.observationCount == 0 or not series.firstObservedDate or not series.lastObservedDate:
         return StockoutAwareForecast(
             productId=series.productId,
@@ -149,17 +185,19 @@ def _build_stockout_aware_forecast(
             forecastHorizonDays=planning_horizon_days,
             predictions=[],
             identifiedStockoutPeriods=[],
-            notes=["No sales observations available to generate a stockout-aware forecast."],
+            notes=[
+                "No sales observations are available, so calendar-day demand is unavailable.",
+                "Required numeric rate and unmet-demand fields use zero compatibility placeholders; they do not mean zero demand.",
+            ],
         )
 
-    # Collect stockout calendar dates
+    # Retain detector diagnostics, but the request carries no completeness
+    # evidence from which a calendar-day demand rate can be established.
     stockout_periods: list[StockoutPeriod] = []
     stockout_dates: set[str] = set()
-    total_unmet = 0.0
 
     if stockout_analysis is not None:
         stockout_periods = stockout_analysis.periods
-        total_unmet = stockout_analysis.totalEstimatedUnmetDemand
         for period in stockout_periods:
             if period.classification in ("confirmed_stockout", "suspected_stockout"):
                 cur = pd.Timestamp(period.startDate)
@@ -168,72 +206,23 @@ def _build_stockout_aware_forecast(
                     stockout_dates.add(cur.strftime("%Y-%m-%d"))
                     cur += pd.Timedelta(days=1)
 
-    # Lookback window calculation
-    end_ts = pd.Timestamp(series.lastObservedDate)
-    first_ts = pd.Timestamp(series.firstObservedDate)
-    start_ts = max(first_ts, end_ts - pd.Timedelta(days=baseline_window_days - 1))
-
-    obs_by_date = {obs.date: obs.observedQuantity for obs in series.observations}
-
-    total_observed_qty = 0
-    in_stock_calendar_days = 0
-    censored_days_count = 0
-    total_window_calendar_days = (end_ts - start_ts).days + 1
-
-    cur = start_ts
-    while cur <= end_ts:
-        d_str = cur.strftime("%Y-%m-%d")
-        qty = obs_by_date.get(d_str, 0)
-        total_observed_qty += qty
-
-        if d_str in stockout_dates:
-            censored_days_count += 1
-        else:
-            in_stock_calendar_days += 1
-        cur += pd.Timedelta(days=1)
-
-    # Standard unadjusted baseline rate (treating missing days under zero-fill)
-    baseline_rate = total_observed_qty / max(1, total_window_calendar_days)
-
-    # Stockout-adjusted rate: average across non-stockout (in-stock) days only
-    if in_stock_calendar_days > 0:
-        adjusted_rate = total_observed_qty / in_stock_calendar_days
-    else:
-        # All days in lookback were out-of-stock; preserve baseline rate
-        adjusted_rate = baseline_rate
-
-    # The adjusted rate should never fall below the depressed baseline
-    adjusted_rate = max(baseline_rate, adjusted_rate)
-    adjusted_rate = float(adjusted_rate) if math.isfinite(adjusted_rate) else 0.0
-
-    # Generate future daily forecast points using adjusted rate
-    predictions = _generate_future_forecast_points(
-        last_observed_date=series.lastObservedDate,
-        horizon_days=planning_horizon_days,
-        daily_rate=adjusted_rate,
-    )
-
-    notes: list[str] = []
-    if censored_days_count > 0:
-        notes.append(
-            f"Censored {censored_days_count} stockout days from the lookback window. "
-            f"Demand rate adjusted from {baseline_rate:.2f} to {adjusted_rate:.2f} units/day."
-        )
-    else:
-        notes.append("No stockout days detected in lookback window; demand rate matches observed baseline.")
-
-    # Status classification
-    status = _classify_series_status(series, baseline_window_days)
+    censored_days_count = len(stockout_dates)
+    notes = [
+        "Calendar-day demand is unavailable because this request contains no authoritative observation-completeness evidence. "
+        "Missing dates remain unknown; recorded gross sales are not converted into a daily demand rate.",
+        "Numeric rate and unmet-demand fields use zero placeholders for response compatibility; they do not mean zero demand. "
+        "No daily predictions or gross planning estimates were produced.",
+    ]
 
     return StockoutAwareForecast(
         productId=series.productId,
-        status=status,
-        baselineDailyRate=round(baseline_rate, 4),
-        stockoutAdjustedDailyRate=round(adjusted_rate, 4),
+        status="insufficient_history",
+        baselineDailyRate=0.0,
+        stockoutAdjustedDailyRate=0.0,
         stockoutDaysCensored=censored_days_count,
-        totalEstimatedUnmetDemand=round(total_unmet, 2),
+        totalEstimatedUnmetDemand=0.0,
         forecastHorizonDays=planning_horizon_days,
-        predictions=predictions,
+        predictions=[],
         identifiedStockoutPeriods=stockout_periods,
         notes=notes,
     )
@@ -241,34 +230,50 @@ def _build_stockout_aware_forecast(
 
 def _build_replenishment_recommendation(
     forecast: StockoutAwareForecast,
-    snapshot: InventorySnapshotInput | None,
     planning_horizon_days: int,
     lead_time_days: int,
     safety_stock_days: int,
 ) -> ReplenishmentRecommendation:
-    """Generate advisory reorder quantity based on demand, lead time, and inventory."""
-    limitations: list[str] = []
+    """Withhold planning quantities when demand or inventory evidence is insufficient."""
+    limitations: list[str] = [
+        "Inventory snapshot freshness cannot be verified from the supplied request data."
+    ]
+    if forecast.status != "ready":
+        limitations.append(
+            "Calendar-day demand is unavailable; forecast-period demand and safety stock were not estimated."
+        )
+        return ReplenishmentRecommendation(
+            productId=forecast.productId,
+            urgency="insufficient_data",
+            recommendedQuantity=0,
+            estimatedDailyDemand=0.0,
+            forecastPeriodDemand=0.0,
+            planningHorizonDays=planning_horizon_days,
+            leadTimeDays=lead_time_days,
+            currentAvailableStock=None,
+            reorderLevel=None,
+            safetyStock=0,
+            reason=(
+                "Calendar-day demand is unavailable from the supplied sales evidence; "
+                "gross planning demand, safety stock, and net reorder quantity are withheld."
+            ),
+            stockoutAdjustmentNote=None,
+            limitations=limitations,
+        )
+
     daily_demand = forecast.stockoutAdjustedDailyRate
     total_cover_days = lead_time_days + planning_horizon_days
 
-    # Demand over planning horizon and total cover period
-    forecast_period_demand = round(daily_demand * planning_horizon_days, 2)
-    cover_demand = daily_demand * total_cover_days
-    safety_stock = int(math.ceil(daily_demand * safety_stock_days))
-    gross_requirement = int(math.ceil(cover_demand + safety_stock))
-
-    # Evaluate Available On-Hand Stock
-    current_avail: int | None = None
-    reorder_level: int | None = None
-
-    if snapshot is not None:
-        current_avail = max(0, snapshot.quantity - snapshot.reservedQuantity)
-        reorder_level = getattr(snapshot, "reorderLevel", None)
-    else:
-        limitations.append(
-            "No current on-hand inventory snapshot provided; recommended quantity represents "
-            "gross projected demand without netting existing stock."
-        )
+    arithmetic = calculate_replenishment_arithmetic(
+        daily_demand=daily_demand,
+        planning_horizon_days=planning_horizon_days,
+        lead_time_days=lead_time_days,
+        safety_stock_days=safety_stock_days,
+        current_available_stock=None,
+    )
+    forecast_period_demand = arithmetic.forecast_period_demand
+    safety_stock = arithmetic.safety_stock
+    gross_requirement = arithmetic.gross_requirement
 
     # Calculate Recommended Quantity and Urgency
     stockout_note = None
@@ -279,90 +284,24 @@ def _build_replenishment_recommendation(
             f"{forecast.stockoutDaysCensored} stockout days."
         )
 
-    if forecast.status == "insufficient_history" or daily_demand == 0.0:
-        return ReplenishmentRecommendation(
-            productId=forecast.productId,
-            urgency="insufficient_data",
-            recommendedQuantity=0,
-            estimatedDailyDemand=0.0,
-            forecastPeriodDemand=0.0,
-            planningHorizonDays=planning_horizon_days,
-            leadTimeDays=lead_time_days,
-            currentAvailableStock=current_avail,
-            reorderLevel=reorder_level,
-            safetyStock=0,
-            reason="Insufficient sales history to compute a reliable demand rate or reorder quantity.",
-            stockoutAdjustmentNote=stockout_note,
-            limitations=limitations + ["Cannot establish demand velocity."],
-        )
-
-    if current_avail is None:
-        # Gross demand recommendation
-        return ReplenishmentRecommendation(
-            productId=forecast.productId,
-            urgency="insufficient_data",
-            recommendedQuantity=max(1, gross_requirement),
-            estimatedDailyDemand=round(daily_demand, 4),
-            forecastPeriodDemand=forecast_period_demand,
-            planningHorizonDays=planning_horizon_days,
-            leadTimeDays=lead_time_days,
-            currentAvailableStock=None,
-            reorderLevel=reorder_level,
-            safetyStock=safety_stock,
-            reason=(
-                f"Gross demand over {total_cover_days} days (lead time + planning horizon) plus "
-                f"{safety_stock} safety units requires {gross_requirement} units."
-            ),
-            stockoutAdjustmentNote=stockout_note,
-            limitations=limitations,
-        )
-
-    # Net Requirement Calculation
-    net_deficit = gross_requirement - current_avail
-    recommended_qty = max(0, net_deficit)
-
-    # Classify Urgency
-    if current_avail <= 0:
-        urgency: Literal["critical", "reorder_needed", "adequate", "surplus", "insufficient_data"] = "critical"
-        reason = (
-            f"Stockout alert: Available inventory is {current_avail}. Reorder {recommended_qty} units "
-            f"immediately to cover projected demand ({cover_demand:.1f} units) and buffer ({safety_stock} units)."
-        )
-    elif reorder_level is not None and current_avail <= reorder_level:
-        urgency = "reorder_needed"
-        reason = (
-            f"Available stock ({current_avail}) is at or below reorder level ({reorder_level}). "
-            f"Reorder {recommended_qty} units to maintain service level."
-        )
-    elif recommended_qty > 0:
-        urgency = "reorder_needed"
-        reason = (
-            f"Current stock ({current_avail}) is insufficient to cover lead time ({lead_time_days}d) "
-            f"plus planning horizon ({planning_horizon_days}d) demand and buffer. Reorder {recommended_qty} units."
-        )
-    elif current_avail > 2 * gross_requirement:
-        urgency = "surplus"
-        reason = (
-            f"Available stock ({current_avail}) substantially exceeds projected requirement "
-            f"({gross_requirement} units). No reorder needed."
-        )
-    else:
-        urgency = "adequate"
-        reason = (
-            f"Available stock ({current_avail}) is adequate for the next {total_cover_days} days "
-            f"(requirement: {gross_requirement} units). No reorder needed."
-        )
-
+    enough_history = forecast.status == "ready" and daily_demand > 0.0
+    reason = (
+        f"Gross projected demand over {total_cover_days} days including buffer is "
+        f"{gross_requirement} units; net reorder quantity is withheld because current "
+        "inventory position and snapshot freshness are unverified."
+    )
+    if not enough_history:
+        reason = "Insufficient qualified demand history for an actionable reorder quantity. " + reason
     return ReplenishmentRecommendation(
         productId=forecast.productId,
-        urgency=urgency,
-        recommendedQuantity=recommended_qty,
+        urgency="insufficient_data",
+        recommendedQuantity=0,
         estimatedDailyDemand=round(daily_demand, 4),
         forecastPeriodDemand=forecast_period_demand,
         planningHorizonDays=planning_horizon_days,
         leadTimeDays=lead_time_days,
-        currentAvailableStock=current_avail,
-        reorderLevel=reorder_level,
+        currentAvailableStock=None,
+        reorderLevel=None,
         safetyStock=safety_stock,
         reason=reason,
         stockoutAdjustmentNote=stockout_note,
@@ -392,25 +331,6 @@ def _generate_future_forecast_points(
             )
         )
     return points
-
-
-def _latest_snapshots(
-    snapshots: Sequence[InventorySnapshotInput | Mapping[str, Any]] | None,
-) -> dict[str, InventorySnapshotInput]:
-    """Extract the most relevant snapshot per product."""
-    if not snapshots:
-        return {}
-    res: dict[str, InventorySnapshotInput] = {}
-    for item in snapshots:
-        if isinstance(item, InventorySnapshotInput):
-            res[item.productId] = item
-        elif isinstance(item, Mapping):
-            try:
-                snap = InventorySnapshotInput(**dict(item))
-                res[snap.productId] = snap
-            except Exception:
-                continue
-    return res
 
 
 def _classify_series_status(

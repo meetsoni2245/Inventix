@@ -15,6 +15,11 @@ from app.services.dataset_preparation.qualification import (
     RetailDataQualificationResult,
     qualify_retail_data,
 )
+from app.services.dataset_preparation.retail_profiling import (
+    RetailDataProfile,
+    RetailDataProfileReport,
+    profile_retail_sales,
+)
 
 __all__ = [
     "DATASET_NOTES",
@@ -28,4 +33,7 @@ __all__ = [
     "RetailDataQualificationReport",
     "RetailDataQualificationResult",
     "qualify_retail_data",
+    "RetailDataProfile",
+    "RetailDataProfileReport",
+    "profile_retail_sales",
 ]

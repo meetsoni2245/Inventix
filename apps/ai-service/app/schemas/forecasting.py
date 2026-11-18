@@ -18,6 +18,30 @@ from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
 from app.schemas.dataset import PreparedDemandDataset
 
 
+class ObservationEvidence(BaseModel):
+    """Trusted per-product/day evidence; dimensions remain deliberately separate."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    productId: str = Field(min_length=1)
+    businessDate: str
+    completeness: Literal["complete", "incomplete", "unknown"]
+    availability: Literal["available", "partial_availability", "confirmed_stockout", "unknown"]
+    demandCensoring: Literal["none", "suspected_stockout", "confirmed_stockout", "other", "unknown"]
+    unitsSold: int = Field(ge=0)
+
+    @field_validator("businessDate")
+    @classmethod
+    def validate_business_date(cls, value: str) -> str:
+        try:
+            parsed = CalendarDate.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("businessDate must be formatted as YYYY-MM-DD") from exc
+        if parsed.isoformat() != value:
+            raise ValueError("businessDate must be formatted as YYYY-MM-DD")
+        return value
+
+
 class DailyForecastPoint(BaseModel):
     """Daily forecast quantity for a single future calendar date."""
 
@@ -209,6 +233,13 @@ class ForecastRequest(BaseModel):
         default=None,
         description="Raw or cleaned sales records to be prepared via Task 2 dataset preparation.",
     )
+    stockEvents: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description=(
+            "Optional organization/product-scoped stock movement records for data profiling. "
+            "They are partial movement signals and do not prove historical availability."
+        ),
+    )
     forecastHorizonDays: int = Field(
         default=7,
         ge=1,
@@ -222,8 +253,18 @@ class ForecastRequest(BaseModel):
         description="Lookback window in days for moving average. Default is 7 days.",
     )
     missingDatePolicy: Literal["impute_zero", "exclude"] = Field(
-        default="impute_zero",
-        description="Policy for missing dates: 'impute_zero' (default) or 'exclude'.",
+        default="exclude",
+        description=(
+            "Legacy request option. The production endpoint enforces exclude unless "
+            "trusted observationEvidence explicitly qualifies a calendar day."
+        ),
+    )
+    observationEvidence: list[ObservationEvidence] | None = Field(
+        default=None,
+        description=(
+            "Optional trusted per-product/day evidence. Absence means observations "
+            "cannot be certified complete and must not be treated as zero demand."
+        ),
     )
     runEvaluation: bool = Field(
         default=True,

@@ -361,6 +361,42 @@ def test_bootstrap_rejects_invalid_parameters(kwargs):
         calculate_paired_product_bootstrap_ci(_make_paired_cohort(5), **kwargs)
 
 
+@pytest.mark.parametrize(
+    "confidence_level",
+    [
+        pytest.param(10**10000, id="oversized-positive-integer"),
+        pytest.param(-(10**10000), id="oversized-negative-integer"),
+        pytest.param(1e308, id="large-finite-float-out-of-range"),
+    ],
+)
+def test_bootstrap_rejects_oversized_confidence_levels_with_controlled_error(
+    confidence_level,
+):
+    with pytest.raises(ValueError, match="confidence_level must be between 0.5 and 1.0"):
+        calculate_paired_product_bootstrap_ci(
+            _make_paired_cohort(5),
+            num_replicates=100,
+            confidence_level=confidence_level,
+        )
+
+
+@pytest.mark.parametrize("confidence_level", [0.9, 0.95, 0.99])
+def test_bootstrap_valid_confidence_levels_preserve_reproducible_calculation(
+    confidence_level,
+):
+    pairs = _make_paired_cohort(8)
+    first = calculate_paired_product_bootstrap_ci(
+        pairs, num_replicates=200, confidence_level=confidence_level, seed=91,
+    )
+    second = calculate_paired_product_bootstrap_ci(
+        pairs, num_replicates=200, confidence_level=confidence_level, seed=91,
+    )
+    assert first.confidence_level_pct == confidence_level * 100.0
+    assert first.ci_lower_bound == second.ci_lower_bound
+    assert first.ci_upper_bound == second.ci_upper_bound
+    assert first.relative_wape_improvement_pct == second.relative_wape_improvement_pct
+
+
 def test_bootstrap_rejects_boolean_or_negative_observation_counts():
     with pytest.raises(Exception):
         PairedProductObservation(
@@ -548,3 +584,122 @@ def test_bootstrap_ci_retains_sign_when_bounds_are_below_two_decimal_precision(
         assert report.ci_upper_bound < 0
         assert "Statistically significant regression" in report.statistical_conclusion
     assert "0.00%" not in report.statistical_conclusion
+
+
+def test_bootstrap_returns_insufficient_evidence_when_full_sample_totals_overflow():
+    pairs = []
+    for index in range(5):
+        pairs.append(PairedProductObservation(
+            product_key=f"HUGE_{index}",
+            baseline_actual_demand=1e308,
+            baseline_abs_error=1e307,
+            candidate_actual_demand=1e308,
+            candidate_abs_error=5e306,
+            evaluated_observations=1,
+            observation_details=[PairedObservationDetail(
+                business_date=f"2024-01-0{index + 1}", actual_demand=1e308,
+                baseline_prediction=1.1e308, candidate_prediction=1.05e308,
+            )],
+        ))
+    report = calculate_paired_product_bootstrap_ci(pairs, num_replicates=100)
+    assert not report.is_ci_usable
+    assert report.baseline_pooled_wape is None
+    assert "not representable" in report.statistical_conclusion
+
+
+def test_bootstrap_returns_insufficient_evidence_when_wape_ratio_overflows():
+    pairs = []
+    for index in range(5):
+        pairs.append(PairedProductObservation(
+            product_key=f"RATIO_{index}",
+            baseline_actual_demand=1e-300,
+            baseline_abs_error=2e307,
+            candidate_actual_demand=1e-300,
+            candidate_abs_error=1e307,
+            evaluated_observations=1,
+            observation_details=[PairedObservationDetail(
+                business_date=f"2024-04-0{index + 1}", actual_demand=1e-300,
+                baseline_prediction=2e307, candidate_prediction=1e307,
+            )],
+        ))
+    report = calculate_paired_product_bootstrap_ci(pairs, num_replicates=100)
+    assert not report.is_ci_usable
+    assert report.baseline_pooled_wape is None
+    assert "WAPE is not representable" in report.statistical_conclusion
+
+
+def test_bootstrap_returns_insufficient_evidence_when_relative_improvement_overflows():
+    pairs = []
+    for index in range(5):
+        pairs.append(PairedProductObservation(
+            product_key=f"RELATIVE_{index}",
+            baseline_actual_demand=1e-300,
+            baseline_abs_error=1e-323,
+            candidate_actual_demand=1e-300,
+            candidate_abs_error=1e-8,
+            evaluated_observations=1,
+            observation_details=[PairedObservationDetail(
+                business_date=f"2024-05-0{index + 1}", actual_demand=1e-300,
+                baseline_prediction=1e-300, candidate_prediction=1e-8,
+            )],
+        ))
+    report = calculate_paired_product_bootstrap_ci(
+        pairs, num_replicates=100, min_products=1,
+    )
+    assert not report.is_ci_usable
+    assert report.relative_wape_improvement_pct is None
+    assert "derived improvement is not representable" in report.statistical_conclusion
+
+
+def test_bootstrap_excludes_detail_totals_that_overflow():
+    pair = PairedProductObservation(
+        product_key="DETAIL_OVERFLOW", baseline_actual_demand=1e308,
+        baseline_abs_error=1e307, candidate_actual_demand=1e308,
+        candidate_abs_error=5e306, evaluated_observations=2,
+        observation_details=[
+            PairedObservationDetail(
+                business_date="2024-02-01", actual_demand=1e308,
+                baseline_prediction=1.01e308, candidate_prediction=1.005e308,
+            ),
+            PairedObservationDetail(
+                business_date="2024-02-02", actual_demand=1e308,
+                baseline_prediction=1.01e308, candidate_prediction=1.005e308,
+            ),
+        ],
+    )
+    report = calculate_paired_product_bootstrap_ci(
+        _make_paired_cohort(5) + [pair], num_replicates=100,
+    )
+    assert report.exclusion_reasons["unrepresentable_detailed_metric_total"] == 1
+    assert report.number_of_paired_products == 5
+
+
+def test_bootstrap_marks_numerically_invalid_replicates_inconclusive():
+    pairs = []
+    for index in range(5):
+        actual = 1e-300 if index == 0 else 2e307
+        base_error = 2e307 if index == 0 else 0.0
+        candidate_error = 1e307 if index == 0 else 0.0
+        pairs.append(PairedProductObservation(
+            product_key=f"REPLICATE_{index}", baseline_actual_demand=actual,
+            baseline_abs_error=base_error, candidate_actual_demand=actual,
+            candidate_abs_error=candidate_error, evaluated_observations=1,
+            observation_details=[PairedObservationDetail(
+                business_date=f"2024-03-0{index + 1}", actual_demand=actual,
+                baseline_prediction=actual + base_error,
+                candidate_prediction=actual + candidate_error,
+            )],
+        ))
+    report = calculate_paired_product_bootstrap_ci(
+        pairs, num_replicates=100, seed=1990,
+    )
+    assert not report.is_ci_usable
+    assert report.bootstrap_replicates_valid < report.bootstrap_replicates_requested
+    assert "unrepresentable metrics" in report.statistical_conclusion
+
+
+def test_linear_percentile_rejects_nonfinite_values_and_percentile():
+    with pytest.raises(ValueError, match="finite"):
+        _linear_percentile([1.0, math.inf], 50)
+    with pytest.raises(ValueError, match="between 0 and 100"):
+        _linear_percentile([1.0, 2.0], math.nan)

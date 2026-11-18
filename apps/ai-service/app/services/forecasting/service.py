@@ -18,6 +18,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
+import numpy as np
 import pandas as pd
 
 from app.schemas.dataset import PreparedDemandDataset, ProductDemandSeries
@@ -35,7 +36,7 @@ DEFAULT_FORECAST_HORIZON_DAYS: int = 7
 DEFAULT_WINDOW_DAYS: int = 7
 DEFAULT_EVAL_HORIZON_DAYS: int = 7
 DEFAULT_MIN_TRAIN_DAYS: int = 7
-DEFAULT_MISSING_DATE_POLICY: Literal["impute_zero", "exclude"] = "impute_zero"
+DEFAULT_MISSING_DATE_POLICY: Literal["impute_zero", "exclude"] = "exclude"
 
 GLOBAL_FORECAST_NOTES: tuple[str, ...] = (
     (
@@ -50,8 +51,9 @@ GLOBAL_FORECAST_NOTES: tuple[str, ...] = (
     (
         "Missing calendar dates are handled under the specified policy. Under 'impute_zero', unrecorded "
         "calendar dates within the product's historical span are treated as zero sales under the assumption "
-        "of shelf availability. Under 'exclude', only active sales days are averaged. Neither policy "
-        "alters the underlying Task 2 dataset observations."
+        "of shelf availability. Under 'exclude', only supplied observations are used; in the Task 11B API, "
+        "zero-sales observations require explicit qualifying evidence. Neither policy alters the underlying "
+        "Task 2 dataset observations."
     ),
     (
         "Fractional predicted quantities are permitted and preserved in predictedQuantityFloat for "
@@ -184,7 +186,7 @@ def forecast_product(
             if run_evaluation
             else None,
             notes=[
-                "Product has zero recorded sales observations; cannot compute moving average.",
+                "Product has no qualified sales observations; cannot compute moving average.",
             ],
         )
 
@@ -481,18 +483,45 @@ def _compute_metrics(
             notes=["No actual dates evaluated."],
         )
 
-    abs_errors = [abs(y - prediction) for y in actuals]
-    sq_errors = [(y - prediction) ** 2 for y in actuals]
-
-    mae = float(sum(abs_errors) / n)
-    rmse = float(math.sqrt(sum(sq_errors) / n))
-
-    total_actual = sum(actuals)
+    values = [*actuals, prediction]
+    if any(
+        isinstance(value, (bool, np.bool_)) or isinstance(value, (str, bytes))
+        for value in values
+    ):
+        raise ValueError("Metric inputs must be finite numeric values")
+    try:
+        numeric = [float(value) for value in values]
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Metric inputs must be finite numeric values") from None
+    if any(not math.isfinite(value) for value in numeric):
+        raise ValueError("Metric inputs must be finite")
+    actual_values, prediction = numeric[:-1], numeric[-1]
+    if prediction < 0 or any(value < 0 for value in actual_values):
+        raise ValueError("Metric demand inputs must be non-negative")
+    abs_errors = [abs(y - prediction) for y in actual_values]
+    if any(not math.isfinite(error) for error in abs_errors):
+        raise ValueError("Absolute error is not representable as a finite value")
+    try:
+        abs_sum = math.fsum(abs_errors)
+        total_actual = math.fsum(actual_values)
+    except (OverflowError, ValueError):
+        raise ValueError("Metric accumulation is not representable as a finite value") from None
+    if not math.isfinite(abs_sum) or not math.isfinite(total_actual):
+        raise ValueError("Metric accumulation is not representable as a finite value")
+    scale = max(abs_errors, default=0.0)
+    rmse_value = 0.0 if scale == 0 else scale * math.sqrt(math.fsum((e / scale) ** 2 for e in abs_errors) / n)
+    mae = abs_sum / n
+    rmse = rmse_value
+    if not math.isfinite(mae) or not math.isfinite(rmse):
+        raise ValueError("Derived metric is not representable as a finite value")
     notes: list[str] = []
 
     if total_actual > 0:
         # WAPE is (sum(|y - y_hat|) / sum(y)) * 100
-        wape = round(float((sum(abs_errors) / total_actual) * 100.0), 2)
+        wape_value = (abs_sum / total_actual) * 100.0
+        if not math.isfinite(wape_value):
+            raise ValueError("WAPE is not representable as a finite value")
+        wape = round(wape_value, 2)
     else:
         # Handle zero actual demand: division by zero avoided
         wape = None

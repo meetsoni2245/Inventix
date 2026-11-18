@@ -44,6 +44,14 @@ def sales(count=15):
     } for i in range(count)]
 
 
+def observation_evidence(rows):
+    return [{
+        "productId": row["productId"], "businessDate": row["soldAt"][:10],
+        "completeness": "complete", "availability": "available",
+        "demandCensoring": "none", "unitsSold": row["quantity"],
+    } for row in rows]
+
+
 def test_oversized_product_and_history_workloads_are_rejected_without_truncation(monkeypatch):
     monkeypatch.setattr("app.api.forecasting.MAX_FORECAST_PRODUCTS", 1)
     too_many_products = make_dataset(2, 10).model_dump(mode="json")
@@ -82,7 +90,7 @@ def test_forecast_logs_bounded_results_and_never_log_tenant_or_sales_payload(mon
     # Short history guarantees a safe fallback without expensive model fitting.
     with caplog.at_level(logging.INFO, logger="inventix.ai.forecasting"):
         response = client.post("/forecast", headers=headers(), json={
-            "sales": sales(1), "forecastHorizonDays": 2,
+            "sales": sales(1), "observationEvidence": observation_evidence(sales(1)), "forecastHorizonDays": 2,
         })
     assert response.status_code == 200
     completed = [record for record in caplog.records if getattr(record, "event_name", None) == "forecast.completed"]
@@ -100,7 +108,7 @@ def test_forecast_logs_bounded_results_and_never_log_tenant_or_sales_payload(mon
 def test_monitoring_failure_does_not_break_forecast(monkeypatch):
     monkeypatch.setattr("app.api.forecasting.logger.info", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError()))
     response = client.post("/forecast", headers=headers(), json={
-        "sales": sales(1), "forecastHorizonDays": 2,
+            "sales": sales(1), "observationEvidence": observation_evidence(sales(1)), "forecastHorizonDays": 2,
     })
     assert response.status_code == 200
 
@@ -125,7 +133,7 @@ def test_candidate_failures_are_reported_as_bounded_counts(monkeypatch, caplog):
     ))
     with caplog.at_level(logging.INFO, logger="inventix.ai.forecasting"):
         response = client.post("/forecast", headers=headers(), json={
-            "sales": sales(15), "forecastHorizonDays": 2,
+            "sales": sales(15), "observationEvidence": observation_evidence(sales(15)), "forecastHorizonDays": 2,
         })
     assert response.status_code == 200
     record = next(record for record in caplog.records

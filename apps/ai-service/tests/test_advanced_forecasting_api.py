@@ -42,6 +42,16 @@ def sales(days=30):
     } for index in range(days)]
 
 
+def observation_evidence(rows):
+    """Explicitly qualify synthetic test observations; sales alone prove no coverage."""
+    return [{
+        "productId": row["productId"],
+        "businessDate": datetime.fromisoformat(row["soldAt"].replace("Z", "+00:00")).astimezone(timezone.utc).date().isoformat(),
+        "completeness": "complete", "availability": "available",
+        "demandCensoring": "none", "unitsSold": row["quantity"],
+    } for row in rows]
+
+
 def advanced_result(status="selected", champion="seasonal_naive", fallback="moving_average", points=None):
     points = points if points is not None else [
         DailyForecastPoint(date=(date(2026, 1, 31) + timedelta(days=offset)).isoformat(),
@@ -74,7 +84,7 @@ def test_active_forecast_paths_invoke_advanced_service_and_preserve_contract(mon
     monkeypatch.setattr(forecasting, "forecast_product_advanced", selected)
     for path in ("/forecast", "/forecast/generate"):
         response = client.post(path, headers=auth_headers(), json={
-            "sales": sales(), "forecastHorizonDays": 3, "evalHorizonDays": 2,
+            "sales": sales(), "observationEvidence": observation_evidence(sales()), "forecastHorizonDays": 3, "evalHorizonDays": 2,
             "windowDays": 4, "missingDatePolicy": "exclude",
         })
         assert response.status_code == 200, response.text
@@ -109,7 +119,7 @@ def test_nonselected_status_uses_explicit_basic_fallback(monkeypatch, status):
         lambda *_args, **_kwargs: advanced_result(status, champion=None, points=[]),
     )
     response = client.post("/forecast", headers=auth_headers(), json={
-        "sales": sales(), "forecastHorizonDays": 3,
+        "sales": sales(), "observationEvidence": observation_evidence(sales()), "forecastHorizonDays": 3,
     })
     assert response.status_code == 200
     forecast = response.json()["forecasts"][0]
@@ -135,7 +145,7 @@ def test_invalid_advanced_points_fall_back_without_returning_nonfinite_values(mo
         lambda *_args, **_kwargs: advanced_result(points=invalid_points),
     )
     response = client.post("/forecast", headers=auth_headers(), json={
-        "sales": sales(), "forecastHorizonDays": 3,
+        "sales": sales(), "observationEvidence": observation_evidence(sales()), "forecastHorizonDays": 3,
     })
     assert response.status_code == 200
     forecast = response.json()["forecasts"][0]
@@ -153,7 +163,7 @@ def test_advanced_exception_uses_transparent_basic_fallback(monkeypatch):
 
     monkeypatch.setattr(forecasting, "forecast_product_advanced", broken)
     response = client.post("/forecast", headers=auth_headers(), json={
-        "sales": sales(), "forecastHorizonDays": 3,
+        "sales": sales(), "observationEvidence": observation_evidence(sales()), "forecastHorizonDays": 3,
     })
     assert response.status_code == 200
     forecast = response.json()["forecasts"][0]
@@ -173,11 +183,13 @@ def test_timezone_and_missing_date_preparation_is_preserved(monkeypatch):
         return advanced_result("insufficient_evidence", champion=None, points=[])
 
     monkeypatch.setattr(forecasting, "forecast_product_advanced", no_forecast)
-    response = client.post("/forecast", headers=auth_headers(), json={
-        "sales": [
+    timezone_sales = [
             {"productId": PRODUCT_ID, "quantity": 2, "soldAt": "2026-01-01T23:00:00-05:00"},
             {"productId": PRODUCT_ID, "quantity": 3, "soldAt": "2026-01-04T10:00:00Z"},
-        ],
+        ]
+    response = client.post("/forecast", headers=auth_headers(), json={
+        "sales": timezone_sales,
+        "observationEvidence": observation_evidence(timezone_sales),
         "forecastHorizonDays": 2,
     })
     assert response.status_code == 200
@@ -221,6 +233,11 @@ def test_short_history_returns_explicit_basic_fallback():
             "quantity": 6,
             "soldAt": "2026-01-01T10:00:00Z",
         }],
+        "observationEvidence": [{
+            "productId": PRODUCT_ID, "businessDate": "2026-01-01",
+            "completeness": "complete", "availability": "available",
+            "demandCensoring": "none", "unitsSold": 6,
+        }],
         "forecastHorizonDays": 2,
         "evalHorizonDays": 2,
     })
@@ -233,3 +250,17 @@ def test_short_history_returns_explicit_basic_fallback():
     assert forecast["fallbackUsed"] is True
     assert forecast["modelName"] == "moving_average"
     assert len(forecast["predictions"]) == 2
+
+
+def test_unqualified_history_returns_no_demand_forecast():
+    response = client.post("/forecast", headers=auth_headers(), json={
+        "sales": sales(3), "forecastHorizonDays": 2,
+    })
+
+    assert response.status_code == 200, response.text
+    forecast = response.json()["forecasts"][0]
+    assert forecast["status"] == "insufficient_history"
+    assert forecast["predictions"] == []
+    assert forecast["fallbackUsed"] is False
+    assert any("excluded 3 recorded or evidenced product-days" in note for note in response.json()["notes"])
+    assert "no qualified sales observations" in forecast["notes"][0].lower()

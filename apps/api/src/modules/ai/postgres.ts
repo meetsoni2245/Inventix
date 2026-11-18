@@ -4,6 +4,7 @@ import * as schema from '../../db/schema.pg';
 import type { PostgresDb } from '../auth/postgres';
 import { NotFoundError } from '../../utils/errors';
 import { callAiService } from '../../utils/ai-client';
+import { buildForecastAiPayload } from './forecast-payload';
 import type { ForecastRequestInput, ReplenishmentRequestInput, StockoutRequestInput } from './schema';
 
 export function createPostgresAiService(database: PostgresDb = db) {
@@ -14,6 +15,8 @@ export function createPostgresAiService(database: PostgresDb = db) {
     if (!product) throw new NotFoundError(`Product with ID '${productId}' not found`);
     const [sales, events, inventoryRows] = await Promise.all([
       database.select({
+        id: schema.saleItems.id,
+        transactionId: schema.saleItems.transactionId,
         productId: schema.saleItems.productId,
         quantity: schema.saleItems.quantity,
         soldAt: schema.saleTransactions.soldAt,
@@ -24,7 +27,13 @@ export function createPostgresAiService(database: PostgresDb = db) {
         eq(schema.saleTransactions.organizationId, schema.saleItems.organizationId),
       )).where(and(eq(schema.saleItems.organizationId, organizationId), eq(schema.saleItems.productId, productId)))
         .orderBy(asc(schema.saleTransactions.soldAt)),
-      database.select().from(schema.stockEvents).where(and(
+      database.select({
+        id: schema.stockEvents.id,
+        productId: schema.stockEvents.productId,
+        eventType: schema.stockEvents.eventType,
+        quantity: schema.stockEvents.quantity,
+        createdAt: schema.stockEvents.createdAt,
+      }).from(schema.stockEvents).where(and(
         eq(schema.stockEvents.organizationId, organizationId), eq(schema.stockEvents.productId, productId),
       )).orderBy(asc(schema.stockEvents.createdAt)),
       database.select().from(schema.inventory).where(and(
@@ -46,15 +55,12 @@ export function createPostgresAiService(database: PostgresDb = db) {
 
   return {
     async forecast(productId: string, organizationId: string, input: ForecastRequestInput) {
-      const { sales } = await loadContext(productId, organizationId);
-      return callAiService({ path: '/forecast', organizationId, body: {
-        sales,
-        forecastHorizonDays: input.forecastHorizonDays ?? 7,
-        windowDays: input.windowDays ?? 7,
-        missingDatePolicy: input.missingDatePolicy ?? 'impute_zero',
-        runEvaluation: input.runEvaluation ?? true,
-        evalHorizonDays: input.evalHorizonDays ?? 7,
-      } });
+      const { sales, stockEvents } = await loadContext(productId, organizationId);
+      return callAiService({
+        path: '/forecast',
+        organizationId,
+        body: buildForecastAiPayload(sales, input, stockEvents),
+      });
     },
     async stockout(productId: string, organizationId: string, input: StockoutRequestInput) {
       const context = await loadContext(productId, organizationId);

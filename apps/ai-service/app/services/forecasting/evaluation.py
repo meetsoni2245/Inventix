@@ -98,20 +98,26 @@ class WalkForwardEvaluationResult:
 
 def compute_mae(actuals: Sequence[float], predictions: Sequence[float]) -> float:
     """Calculate Mean Absolute Error (MAE)."""
-    _validate_metric_inputs(actuals, predictions)
-    if not actuals:
-        return 0.0
-    abs_errors = [abs(y - y_hat) for y, y_hat in zip(actuals, predictions)]
-    return round(float(sum(abs_errors) / len(actuals)), 4)
+    actual_values, predicted_values = _validate_metric_inputs(actuals, predictions)
+    return _compute_mae_from_normalized(actual_values, predicted_values)
 
 
 def compute_rmse(actuals: Sequence[float], predictions: Sequence[float]) -> float:
     """Calculate Root Mean Squared Error (RMSE)."""
-    _validate_metric_inputs(actuals, predictions)
+    actual_values, predicted_values = _validate_metric_inputs(actuals, predictions)
+    return _compute_rmse_from_normalized(actual_values, predicted_values)
+
+
+def _compute_rmse_from_normalized(actuals: list[float], predictions: list[float]) -> float:
     if not actuals:
         return 0.0
-    sq_errors = [(y - y_hat) ** 2 for y, y_hat in zip(actuals, predictions)]
-    return round(float(math.sqrt(sum(sq_errors) / len(actuals))), 4)
+    errors = _absolute_errors(actuals, predictions)
+    scale = max(errors, default=0.0)
+    if scale == 0.0:
+        return 0.0
+    # Scaled sum of squares avoids overflowing solely because errors are large.
+    rms = scale * math.sqrt(math.fsum((error / scale) ** 2 for error in errors) / len(errors))
+    return _finite_metric(rms, "RMSE")
 
 
 def compute_wape(actuals: Sequence[float], predictions: Sequence[float]) -> float | None:
@@ -121,15 +127,28 @@ def compute_wape(actuals: Sequence[float], predictions: Sequence[float]) -> floa
     Returns None if sum(actuals) == 0 to prevent division by zero.
     Never uses MAPE.
     """
-    _validate_metric_inputs(actuals, predictions)
+    actual_values, predicted_values = _validate_metric_inputs(actuals, predictions)
+    return _compute_wape_from_normalized(actual_values, predicted_values)
+
+
+def _compute_mae_from_normalized(actuals: list[float], predictions: list[float]) -> float:
+    if not actuals:
+        return 0.0
+    abs_errors = _absolute_errors(actuals, predictions)
+    return _finite_metric(_finite_sum(abs_errors, "MAE absolute-error sum") / len(actuals), "MAE")
+
+
+def _compute_wape_from_normalized(actuals: list[float], predictions: list[float]) -> float | None:
     if not actuals:
         return None
-    actual_sum = float(sum(actuals))
+    actual_sum = _finite_sum(actuals, "WAPE actual-demand sum")
     if actual_sum <= 0.0:
         return None
-    abs_errors = [abs(y - y_hat) for y, y_hat in zip(actuals, predictions)]
-    wape = (sum(abs_errors) / actual_sum) * 100.0
-    return round(float(wape), 2)
+    abs_sum = _finite_sum(_absolute_errors(actuals, predictions), "WAPE absolute-error sum")
+    # Divide before multiplying where possible to avoid an avoidable intermediate overflow.
+    ratio = abs_sum / actual_sum
+    wape = ratio * 100.0
+    return _finite_metric(wape, "WAPE", digits=2)
 
 
 def compute_evaluation_metrics(
@@ -137,10 +156,11 @@ def compute_evaluation_metrics(
     predictions: Sequence[float],
 ) -> tuple[float, float, float | None]:
     """Calculate MAE, RMSE, and WAPE together in a single pass."""
+    actual_values, predicted_values = _validate_metric_inputs(actuals, predictions)
     return (
-        compute_mae(actuals, predictions),
-        compute_rmse(actuals, predictions),
-        compute_wape(actuals, predictions),
+        _compute_mae_from_normalized(actual_values, predicted_values),
+        _compute_rmse_from_normalized(actual_values, predicted_values),
+        _compute_wape_from_normalized(actual_values, predicted_values),
     )
 
 
@@ -168,6 +188,8 @@ def evaluate_models_walk_forward(
     censor_confirmed_stockouts: bool = True,
     censor_suspected_stockouts: bool = False,
     product_id: str | None = None,
+    sanitize_exception_reasons: bool = False,
+    require_complete_predictions: bool = False,
 ) -> WalkForwardEvaluationResult:
     """Run chronological walk-forward rolling-origin evaluation across candidate models.
 
@@ -276,6 +298,8 @@ def evaluate_models_walk_forward(
             censor_confirmed_stockouts=censor_confirmed_stockouts,
             censor_suspected_stockouts=censor_suspected_stockouts,
             fold_training_data=fold_training_data,
+            sanitize_exception_reasons=sanitize_exception_reasons,
+            require_complete_predictions=require_complete_predictions,
         )
         model_evaluations[model_name] = model_eval
 
@@ -316,6 +340,8 @@ def _evaluate_single_candidate(
     censor_confirmed_stockouts: bool,
     censor_suspected_stockouts: bool,
     fold_training_data: dict[int, tuple[ProductDemandSeries, int]] | None = None,
+    sanitize_exception_reasons: bool = False,
+    require_complete_predictions: bool = False,
 ) -> CandidateModelEvaluation:
     """Evaluate one model across all fold splits."""
     fold_metrics_list: list[FoldEvaluationMetrics] = []
@@ -374,7 +400,7 @@ def _evaluate_single_candidate(
                 censor_confirmed_stockouts=censor_confirmed_stockouts,
                 censor_suspected_stockouts=censor_suspected_stockouts,
             )
-        except Exception as e:
+        except Exception as exc:
             return CandidateModelEvaluation(
                 modelName=model_name,
                 status="failed",
@@ -385,7 +411,11 @@ def _evaluate_single_candidate(
                 evaluatedObservations=total_eval_count,
                 actualDemandSum=total_actual_sum,
                 folds=fold_metrics_list,
-                reason=f"Model execution failed on fold {fold['foldIndex']}: {e}",
+                reason=(
+                    f"Model execution failed on fold {fold['foldIndex']}."
+                    if sanitize_exception_reasons
+                    else f"Model execution failed on fold {fold['foldIndex']}: {exc}"
+                ),
             )
 
         # Align validation actuals with predictions (handling stockout censoring and missing dates)
@@ -411,7 +441,23 @@ def _evaluate_single_candidate(
             else:
                 y_actual = float(y_val)
 
-            y_hat = pred_by_date.get(d_str, 0.0)
+            y_hat = pred_by_date.get(d_str)
+            if require_complete_predictions and (
+                y_hat is None or not math.isfinite(float(y_hat)) or float(y_hat) < 0
+            ):
+                return CandidateModelEvaluation(
+                    modelName=model_name,
+                    status="failed",
+                    foldCount=len(fold_metrics_list),
+                    mae=None,
+                    rmse=None,
+                    wape=None,
+                    evaluatedObservations=total_eval_count,
+                    actualDemandSum=total_actual_sum,
+                    folds=fold_metrics_list,
+                    reason="Candidate omitted or returned an invalid prediction for an eligible tuning date.",
+                )
+            y_hat = float(y_hat) if y_hat is not None else 0.0
             fold_actuals.append(y_actual)
             fold_predictions.append(y_hat)
 
@@ -419,9 +465,20 @@ def _evaluate_single_candidate(
             # All validation dates were skipped/censored
             continue
 
-        f_mae, f_rmse, f_wape = compute_evaluation_metrics(fold_actuals, fold_predictions)
-        f_actual_sum = float(sum(fold_actuals))
-        f_pred_sum = float(sum(fold_predictions))
+        try:
+            f_mae, f_rmse, f_wape = compute_evaluation_metrics(fold_actuals, fold_predictions)
+            f_actual_sum = _finite_sum(fold_actuals, "Actual-demand sum")
+            f_pred_sum = _finite_sum(fold_predictions, "Predicted-demand sum")
+            fold_abs = _absolute_errors(fold_actuals, fold_predictions)
+            fold_abs_sum = _finite_sum(fold_abs, "Absolute-error sum")
+            fold_sq_sum = _finite_sum([error * error for error in fold_abs], "Squared-error sum")
+        except ValueError as exc:
+            return CandidateModelEvaluation(
+                modelName=model_name, status="failed", foldCount=len(fold_metrics_list),
+                mae=None, rmse=None, wape=None, evaluatedObservations=total_eval_count,
+                actualDemandSum=total_actual_sum, folds=fold_metrics_list,
+                reason=f"Metric calculation failed on fold {fold['foldIndex']}: {exc}",
+            )
 
         fold_metrics_list.append(
             FoldEvaluationMetrics(
@@ -436,13 +493,13 @@ def _evaluate_single_candidate(
                 actualDemandSum=round(f_actual_sum, 4),
                 predictedDemandSum=round(f_pred_sum, 4),
                 foldNotes=fold_notes,
-                absoluteErrorSum=float(sum(abs(y - yh) for y, yh in zip(fold_actuals, fold_predictions))),
-                squaredErrorSum=float(sum((y - yh) ** 2 for y, yh in zip(fold_actuals, fold_predictions))),
+                absoluteErrorSum=fold_abs_sum,
+                squaredErrorSum=fold_sq_sum,
             )
         )
 
-        abs_errs = [abs(y - yh) for y, yh in zip(fold_actuals, fold_predictions)]
-        sq_errs = [(y - yh) ** 2 for y, yh in zip(fold_actuals, fold_predictions)]
+        abs_errs = fold_abs
+        sq_errs = [error * error for error in fold_abs]
         all_abs_errors.extend(abs_errs)
         all_sq_errors.extend(sq_errs)
         total_actual_sum += f_actual_sum
@@ -464,13 +521,23 @@ def _evaluate_single_candidate(
 
     # Multi-fold Aggregation: sum of errors divided by total counts / total actuals
     # (avoiding the statistical fallacy of averaging percentages directly)
-    agg_mae = round(float(sum(all_abs_errors) / total_eval_count), 4)
-    agg_rmse = round(float(math.sqrt(sum(all_sq_errors) / total_eval_count)), 4)
-    agg_wape = (
-        round(float((sum(all_abs_errors) / total_actual_sum) * 100.0), 2)
-        if total_actual_sum > 0
-        else None
-    )
+    try:
+        agg_abs_sum = _finite_sum(all_abs_errors, "Aggregated absolute-error sum")
+        agg_sq_sum = _finite_sum(all_sq_errors, "Aggregated squared-error sum")
+        agg_actual_sum = _finite_sum([total_actual_sum], "Aggregated actual-demand sum")
+        agg_mae = _finite_metric(agg_abs_sum / total_eval_count, "Aggregated MAE")
+        agg_rmse = _finite_metric(math.sqrt(agg_sq_sum / total_eval_count), "Aggregated RMSE")
+        agg_wape = (
+            _finite_metric((agg_abs_sum / agg_actual_sum) * 100.0, "Aggregated WAPE", digits=2)
+            if agg_actual_sum > 0 else None
+        )
+    except ValueError as exc:
+        return CandidateModelEvaluation(
+            modelName=model_name, status="failed", foldCount=len(fold_metrics_list),
+            mae=None, rmse=None, wape=None, evaluatedObservations=total_eval_count,
+            actualDemandSum=total_actual_sum, folds=fold_metrics_list,
+            reason=f"Metric aggregation failed: {exc}",
+        )
 
     return CandidateModelEvaluation(
         modelName=model_name,
@@ -714,14 +781,56 @@ def _validate_parameters(horizon: int, folds: int, min_train: int, window_days: 
         raise ValueError(f"window_days must be >= 1, got {window_days}")
 
 
-def _validate_metric_inputs(actuals: Sequence[float], predictions: Sequence[float]) -> None:
+def _validate_metric_inputs(
+    actuals: Sequence[float], predictions: Sequence[float]
+) -> tuple[list[float], list[float]]:
     if len(actuals) != len(predictions):
         raise ValueError(f"Actuals count ({len(actuals)}) must match predictions count ({len(predictions)})")
-    if any(not math.isfinite(float(value)) for value in actuals):
-        raise ValueError("Actual demand values must be finite")
-    if any(not math.isfinite(float(value)) for value in predictions):
-        raise ValueError("Predicted demand values must be finite")
-    if any(value < 0 for value in actuals):
+    actual_values = [_metric_number(value, "Actual demand values") for value in actuals]
+    predicted_values = [_metric_number(value, "Predicted demand values") for value in predictions]
+    if any(value < 0 for value in actual_values):
         raise ValueError("Actual demand values must be non-negative")
-    if any(value < 0 for value in predictions):
+    if any(value < 0 for value in predicted_values):
         raise ValueError("Predicted demand values must be non-negative")
+    return actual_values, predicted_values
+
+
+def _metric_number(value: Any, label: str) -> float:
+    if isinstance(value, (bool, np.bool_)) or isinstance(value, (str, bytes)):
+        raise ValueError(f"{label} must be finite numeric values")
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{label} must be finite numeric values") from None
+    if not math.isfinite(number):
+        raise ValueError(f"{label} must be finite")
+    return number
+
+
+def _finite_metric(value: float, label: str, digits: int = 4) -> float:
+    if not math.isfinite(value):
+        raise ValueError(f"{label} is not representable as a finite value")
+    rounded = round(value, digits)
+    if not math.isfinite(rounded):
+        raise ValueError(f"{label} is not representable as a finite value")
+    return float(rounded)
+
+
+def _finite_sum(values: Sequence[float], label: str) -> float:
+    try:
+        result = math.fsum(values)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{label} is not representable as a finite value") from None
+    if not math.isfinite(result):
+        raise ValueError(f"{label} is not representable as a finite value")
+    return result
+
+
+def _absolute_errors(actuals: Sequence[float], predictions: Sequence[float]) -> list[float]:
+    errors: list[float] = []
+    for actual, predicted in zip(actuals, predictions):
+        error = abs(actual - predicted)
+        if not math.isfinite(error):
+            raise ValueError("Absolute error is not representable as a finite value")
+        errors.append(error)
+    return errors

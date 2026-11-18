@@ -12,6 +12,19 @@ import {
   requestOrganizationProducts,
   type OrganizationProductsState,
 } from './insights-state';
+import {
+  formatMetric,
+  getReorderQuantityColor,
+  getPeriodClassificationLabel,
+  getStockoutSummaryState,
+  getUrgencyPresentation,
+  formatHeuristicScore,
+  HEURISTIC_SCORE_EXPLANATION,
+  isForecastDemandUnavailable,
+  isRecommendationDemandUnavailable,
+  isReorderQuantityUnavailable,
+  isUnmetDemandUnavailable,
+} from './insights-presentation';
 
 interface Product {
   id: string;
@@ -215,8 +228,10 @@ function getUrgencyBadge(urgency: string) {
       return <span className="badge badge-green">Stock Adequate</span>;
     case 'surplus':
       return <span className="badge badge-blue">Stock Surplus</span>;
+    case 'insufficient_data':
+      return <span className="badge badge-gray">Insufficient Evidence</span>;
     default:
-      return <span className="badge badge-gray">{urgency}</span>;
+      return <span className="badge badge-gray">Status Unavailable</span>;
   }
 }
 
@@ -745,20 +760,26 @@ function StockoutSection({
   const analysis = data.products?.[0];
   if (!analysis) return null;
 
-  const isHealthy = analysis.confirmedStockoutDays === 0 && analysis.suspectedStockoutDays === 0;
+  const stockoutSummaryState = getStockoutSummaryState(analysis);
+  const unknownPeriodCount = analysis.periods.filter(
+    (period) => period.classification === 'unknown',
+  ).length;
+  const unmetDemandUnavailable = isUnmetDemandUnavailable(analysis.limitations);
 
   return (
     <div>
       <div className="stat-grid">
-        <div className={`stat-card ${isHealthy ? 'highlight' : ''}`}>
+        <div className={`stat-card ${stockoutSummaryState === 'healthy' ? 'highlight' : ''}`}>
           <div className="stat-label">Stockout Status</div>
           <div style={{ marginTop: '0.25rem' }}>
-            {isHealthy ? (
+            {stockoutSummaryState === 'healthy' ? (
               <span className="badge badge-green">Healthy (No Stockouts)</span>
-            ) : analysis.confirmedStockoutDays > 0 ? (
+            ) : stockoutSummaryState === 'confirmed' ? (
               <span className="badge badge-red">{analysis.confirmedStockoutDays}d Confirmed Out</span>
-            ) : (
+            ) : stockoutSummaryState === 'suspected' ? (
               <span className="badge badge-amber">{analysis.suspectedStockoutDays}d Suspected Out</span>
+            ) : (
+              <span className="badge badge-gray">Unknown — Insufficient Evidence</span>
             )}
           </div>
           <div className="stat-subtext">Product: {product?.sku ?? analysis.productId}</div>
@@ -775,18 +796,32 @@ function StockoutSection({
         </div>
         <div className="stat-card">
           <div className="stat-label">Estimated Unmet Demand</div>
-          <div className="stat-value">{analysis.totalEstimatedUnmetDemand} units</div>
-          <div className="stat-subtext">Lost sales during stockouts</div>
+          <div className="stat-value">
+            {formatMetric(analysis.totalEstimatedUnmetDemand, unmetDemandUnavailable, 'units')}
+          </div>
+          <div className="stat-subtext">
+            {unmetDemandUnavailable ? 'Insufficient evidence to estimate lost sales' : 'Estimated lost sales during stockouts'}
+          </div>
         </div>
       </div>
 
-      {isHealthy ? (
+      {stockoutSummaryState === 'healthy' ? (
         <div className="alert-banner alert-success">
           <div>
             <div className="alert-title">No Stockout Periods Detected</div>
             <div className="alert-body">
-              Across the {analysis.analyzedSpanDays}-day ledger history, no confirmed or suspected
-              inventory exhaustion periods were detected for {product?.name ?? 'this product'}.
+              Every recorded sales-gap date has a point-in-time snapshot indicating positive
+              availability for {product?.name ?? 'this product'}; no unresolved gap dates remain.
+            </div>
+          </div>
+        </div>
+      ) : stockoutSummaryState === 'unknown' ? (
+        <div className="alert-banner alert-advisory">
+          <div>
+            <div className="alert-title">Stockout Status Unknown</div>
+            <div className="alert-body">
+              Available evidence cannot establish whether inventory was available across the analyzed
+              period. {unknownPeriodCount > 0 ? `${unknownPeriodCount} period(s) remain unresolved.` : ''}
             </div>
           </div>
         </div>
@@ -795,8 +830,9 @@ function StockoutSection({
           <div>
             <div className="alert-title">Detected Stockout Periods</div>
             <div className="alert-body">
-              {analysis.confirmedStockoutDays + analysis.suspectedStockoutDays} days exhibited inventory
-              exhaustion. Baseline demand rates have been adjusted accordingly.
+              Evidence indicates {analysis.confirmedStockoutDays} confirmed and{' '}
+              {analysis.suspectedStockoutDays} suspected stockout day(s).
+              {unknownPeriodCount > 0 ? ` ${unknownPeriodCount} additional period(s) remain unknown.` : ''}
             </div>
           </div>
         </div>
@@ -805,6 +841,7 @@ function StockoutSection({
       {analysis.periods && analysis.periods.length > 0 ? (
         <div className="card">
           <h3 style={{ margin: '0 0 1rem', fontSize: '1.05rem' }}>Identified Stockout Periods</h3>
+          <p className="muted">{HEURISTIC_SCORE_EXPLANATION}</p>
           <div className="table-responsive">
             <table className="data-table">
               <thead>
@@ -812,7 +849,7 @@ function StockoutSection({
                   <th>Period (Start - End)</th>
                   <th>Duration</th>
                   <th>Classification</th>
-                  <th>Confidence</th>
+                  <th>Heuristic Score</th>
                   <th>Estimated Unmet Demand</th>
                   <th>Evidence Corroboration</th>
                 </tr>
@@ -833,10 +870,10 @@ function StockoutSection({
                               : 'badge-gray'
                           }`}
                       >
-                        {period.classification.replace(/_/g, ' ')}
+                        {getPeriodClassificationLabel(period.classification)}
                       </span>
                     </td>
-                    <td>{(period.confidence * 100).toFixed(0)}%</td>
+                    <td>{formatHeuristicScore(period.confidence)}</td>
                     <td>
                       {period.estimatedUnmetDemand != null
                         ? `${period.estimatedUnmetDemand.toFixed(1)} units`
@@ -874,12 +911,18 @@ function ReplenishmentSection({
   const forecast = data.forecasts?.[0];
   if (!rec) return null;
 
-  const isReorderUrgent = rec.urgency === 'critical' || rec.urgency === 'reorder_needed';
+  const forecastDemandUnavailable = isForecastDemandUnavailable(forecast?.status, forecast?.notes);
+  const recommendationDemandUnavailable = isRecommendationDemandUnavailable(
+    forecast?.status,
+    rec.limitations,
+  );
+  const reorderQuantityUnavailable = isReorderQuantityUnavailable(rec.urgency, rec.limitations);
+  const urgencyPresentation = getUrgencyPresentation(rec.urgency);
 
   return (
     <div>
       <div
-        className={`alert-banner ${isReorderUrgent ? 'alert-warning' : 'alert-success'}`}
+        className={`alert-banner ${urgencyPresentation.alertClass}`}
         style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}
       >
         <div>
@@ -895,8 +938,14 @@ function ReplenishmentSection({
           <div style={{ fontSize: '0.75rem', textTransform: 'uppercase', fontWeight: 600, color: '#6b7280' }}>
             Suggested Order
           </div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: isReorderUrgent ? '#b45309' : '#15803d' }}>
-            {rec.recommendedQuantity} units
+          <div
+            style={{
+              fontSize: '1.75rem',
+              fontWeight: 800,
+              color: getReorderQuantityColor(rec.urgency, reorderQuantityUnavailable),
+            }}
+          >
+            {formatMetric(rec.recommendedQuantity, reorderQuantityUnavailable, 'units')}
           </div>
         </div>
       </div>
@@ -918,13 +967,19 @@ function ReplenishmentSection({
         </div>
         <div className="stat-card">
           <div className="stat-label">Safety Stock Buffer</div>
-          <div className="stat-value">{rec.safetyStock} units</div>
-          <div className="stat-subtext">Covers demand variability buffer</div>
+          <div className="stat-value">
+            {formatMetric(rec.safetyStock, recommendationDemandUnavailable, 'units')}
+          </div>
+          <div className="stat-subtext">
+            Configured safety-stock days × supported daily demand rate
+          </div>
         </div>
         <div className="stat-card">
           <div className="stat-label">Estimated Daily Demand</div>
-          <div className="stat-value">{rec.estimatedDailyDemand.toFixed(1)} /day</div>
-          <div className="stat-subtext">Stockout-adjusted customer velocity</div>
+          <div className="stat-value">
+            {formatMetric(rec.estimatedDailyDemand, recommendationDemandUnavailable, '/day', 1)}
+          </div>
+          <div className="stat-subtext">Calendar-day demand when supported by evidence</div>
         </div>
       </div>
 
@@ -950,7 +1005,9 @@ function ReplenishmentSection({
                 </td>
                 <td>{rec.planningHorizonDays} Days</td>
                 <td>{rec.leadTimeDays} Days</td>
-                <td>{rec.forecastPeriodDemand.toFixed(1)} units</td>
+                <td>
+                  {formatMetric(rec.forecastPeriodDemand, recommendationDemandUnavailable, 'units', 1)}
+                </td>
                 <td>
                   {rec.stockoutAdjustmentNote ?? (
                     <span className="muted">No stockout censoring needed</span>
@@ -972,11 +1029,15 @@ function ReplenishmentSection({
           <div className="stat-grid" style={{ marginBottom: 0 }}>
             <div className="stat-card">
               <div className="stat-label">Observed Baseline Rate</div>
-              <div className="stat-value">{forecast.baselineDailyRate.toFixed(1)} /day</div>
+              <div className="stat-value">
+                {formatMetric(forecast.baselineDailyRate, forecastDemandUnavailable, '/day', 1)}
+              </div>
             </div>
             <div className="stat-card">
               <div className="stat-label">Stockout-Adjusted Rate</div>
-              <div className="stat-value">{forecast.stockoutAdjustedDailyRate.toFixed(1)} /day</div>
+              <div className="stat-value">
+                {formatMetric(forecast.stockoutAdjustedDailyRate, forecastDemandUnavailable, '/day', 1)}
+              </div>
             </div>
             <div className="stat-card">
               <div className="stat-label">Stockout Days Censored</div>
@@ -984,7 +1045,9 @@ function ReplenishmentSection({
             </div>
             <div className="stat-card">
               <div className="stat-label">Unmet Demand Estimated</div>
-              <div className="stat-value">{forecast.totalEstimatedUnmetDemand} units</div>
+              <div className="stat-value">
+                {formatMetric(forecast.totalEstimatedUnmetDemand, forecastDemandUnavailable, 'units')}
+              </div>
             </div>
           </div>
         </div>

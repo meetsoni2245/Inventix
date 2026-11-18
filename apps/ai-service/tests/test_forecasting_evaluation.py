@@ -21,6 +21,7 @@ from app.services.forecasting.evaluation import (
     evaluate_models_walk_forward,
 )
 from app.services.forecasting.features import build_time_series_features
+from app.services.forecasting.service import _compute_metrics
 
 PRODUCT_A = "11111111-1111-1111-1111-111111111111"
 PRODUCT_B = "22222222-2222-2222-2222-222222222222"
@@ -103,6 +104,106 @@ def test_empty_validation_handling() -> None:
     assert mae == 0.0
     assert rmse == 0.0
     assert wape is None
+
+
+@pytest.mark.parametrize(
+    "bad", [True, "1.0", 10**10000, float("nan"), float("inf"), -float("inf")],
+    ids=["bool", "numeric-string", "oversized-int", "nan", "positive-infinity", "negative-infinity"],
+)
+def test_metric_inputs_reject_unsafe_numeric_values(bad):
+    with pytest.raises(ValueError):
+        compute_mae([bad], [0.0])
+
+
+@pytest.mark.parametrize(
+    ("actual", "prediction"),
+    [
+        (True, 0.0),
+        (False, 0.0),
+        (np.bool_(True), 0.0),
+        (0.0, np.bool_(False)),
+    ],
+    ids=["python-true", "python-false", "numpy-true", "numpy-false"],
+)
+def test_metric_primitives_reject_python_and_numpy_booleans(actual, prediction):
+    with pytest.raises(ValueError, match="finite numeric"):
+        compute_evaluation_metrics([actual], [prediction])
+
+
+def test_metric_primitives_accept_numpy_integer_and_float_scalars():
+    assert compute_evaluation_metrics(
+        [np.int64(10), np.float64(20)], [np.float32(12), np.int32(18)]
+    ) == (2.0, 2.0, 13.33)
+
+
+def test_evaluator_converts_each_original_input_once():
+    class SingleConversionNumber:
+        def __init__(self, value):
+            self.value = value
+            self.conversions = 0
+
+        def __float__(self):
+            self.conversions += 1
+            if self.conversions > 1:
+                raise TypeError("input was converted more than once")
+            return float(self.value)
+
+    actual = SingleConversionNumber(10)
+    prediction = SingleConversionNumber(12)
+    assert compute_evaluation_metrics([actual], [prediction]) == (2.0, 2.0, 20.0)
+    assert actual.conversions == 1
+    assert prediction.conversions == 1
+
+
+@pytest.mark.parametrize(
+    ("actual", "prediction"),
+    [(True, 0.0), (False, 0.0), (np.bool_(True), 0.0), (0.0, np.bool_(False))],
+    ids=["python-true", "python-false", "numpy-true", "numpy-false"],
+)
+def test_service_metrics_reject_python_and_numpy_booleans(actual, prediction):
+    with pytest.raises(ValueError, match="finite numeric"):
+        _compute_metrics([actual], prediction, 1)
+
+
+def test_metric_arithmetic_rejects_unrepresentable_results():
+    assert compute_mae([0.0], [1e308]) == 1e308
+    assert compute_rmse([0.0], [1e308]) == 1e308
+    with pytest.raises(ValueError, match="sum"):
+        compute_mae([0.0, 0.0], [1e308, 1e308])
+    with pytest.raises(ValueError, match="actual-demand sum"):
+        compute_wape([1e308, 1e308], [0.0, 0.0])
+    with pytest.raises(ValueError, match="WAPE"):
+        compute_wape([1e-308], [1e308])
+
+
+def test_metric_rmse_uses_scaled_squares_for_large_finite_errors():
+    assert compute_rmse([0.0], [1e200]) == 1e200
+
+
+def test_metric_mismatched_lengths_remains_value_error():
+    with pytest.raises(ValueError, match="must match"):
+        compute_mae([1.0], [])
+
+
+def test_walk_forward_marks_metric_overflow_as_failed(monkeypatch):
+    from app.services.forecasting import evaluation
+
+    def huge_predictions(model_name, train_series, horizon_days, **kwargs):
+        from app.schemas.forecasting import DailyForecastPoint
+        start = pd.Timestamp(train_series.lastObservedDate)
+        return [DailyForecastPoint(
+            date=(start + pd.Timedelta(days=i + 1)).strftime("%Y-%m-%d"),
+            predictedQuantity=1, predictedQuantityFloat=1e308,
+        ) for i in range(horizon_days)]
+
+    monkeypatch.setattr(evaluation, "_dispatch_model_prediction", huge_predictions)
+    start = pd.Timestamp("2026-01-01")
+    series = _make_series([((start + pd.Timedelta(days=i)).strftime("%Y-%m-%d"), 1) for i in range(14)])
+    result = evaluate_models_walk_forward(
+        series, eval_horizon_days=7, num_folds=1, candidate_models=("moving_average",)
+    )
+    assert result.models["moving_average"].status == "failed"
+    assert result.models["moving_average"].mae is None
 
 
 @pytest.mark.parametrize(

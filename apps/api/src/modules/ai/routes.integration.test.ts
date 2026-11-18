@@ -27,6 +27,7 @@ let errorHandler: ErrorRequestHandler;
 let envModule: { JWT_SECRET: string; AI_SERVICE_URL: string };
 let originalFetch: typeof globalThis.fetch;
 let aiCallCount = 0;
+let lastAiForecastPayload: Record<string, unknown> | undefined;
 
 let server: ReturnType<typeof createServer> | undefined;
 let port: number | undefined;
@@ -182,6 +183,7 @@ before(async () => {
       assert.equal(serviceClaims.sub, 'inventix-api');
       assert.equal(serviceClaims.organization_id, headers.get('X-Organization-ID'));
       if (value.includes('/forecast')) {
+        lastAiForecastPayload = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
         return new Response(JSON.stringify({ forecast: [1, 2, 3], evaluation: { mae: 0.5 } }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -228,6 +230,7 @@ describe('AI routes integration tests', () => {
 
   beforeEach(async () => {
     aiCallCount = 0;
+    lastAiForecastPayload = undefined;
     organizationA = randomUUID();
     userA = randomUUID();
     createOrganization(organizationA, 'Org A');
@@ -242,6 +245,20 @@ describe('AI routes integration tests', () => {
       const res = await request('POST', `/api/ai/forecast/${productA}`, { forecastHorizonDays: 7 }, token, organizationA);
       assert.equal(res.status, 200, `Request ${i + 1} should succeed`);
     }
+  });
+
+  it('preserves the legacy SQLite-backed Express missing-date policy payload', async () => {
+    const token = tokenFor(userA);
+    const res = await request(
+      'POST',
+      `/api/ai/forecast/${productA}`,
+      { forecastHorizonDays: 7, missingDatePolicy: 'impute_zero' },
+      token,
+      organizationA
+    );
+    assert.equal(res.status, 200);
+    assert.equal(lastAiForecastPayload?.missingDatePolicy, 'impute_zero');
+    assert.equal(lastAiForecastPayload?.observationEvidence, undefined);
   });
 
   it('returns 429 when rate limit is exceeded', async () => {

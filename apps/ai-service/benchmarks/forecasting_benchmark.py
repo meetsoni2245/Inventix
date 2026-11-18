@@ -171,9 +171,10 @@ def host_facts() -> dict:
     }
 
 
-def _forecast_request(sales, horizon=7):
+def _forecast_request(sales, horizon=7, observation_evidence=None):
     return ForecastRequest(
         sales=sales,
+        observationEvidence=observation_evidence,
         forecastHorizonDays=horizon,
         evalHorizonDays=7,
         windowDays=7,
@@ -228,7 +229,19 @@ def benchmark_scenario(product_count: int, history_days: int, repeats: int) -> d
         for series in dataset.products
         for observation in series.observations
     ]
-    request = _forecast_request(raw_sales)
+    observation_evidence = [
+        {
+            "productId": series.productId,
+            "businessDate": observation.date,
+            "completeness": "complete",
+            "availability": "available",
+            "demandCensoring": "none",
+            "unitsSold": observation.observedQuantity,
+        }
+        for series in dataset.products
+        for observation in series.observations
+    ]
+    request = _forecast_request(raw_sales, observation_evidence=observation_evidence)
     stage_times: list[dict[str, float]] = []
     active_call_records: list[dict] = []
     original_evaluate = advanced_module.evaluate_models_walk_forward

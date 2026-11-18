@@ -18,12 +18,18 @@ Implements Task 9 Phase C:
 from __future__ import annotations
 
 import math
+import hashlib
+import json
+import secrets
+import threading
+import weakref
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StrictInt
 
 from app.services.dataset_preparation.qualification import ProductQualificationSummary
 from benchmarks.retail_backtest_engine import HoldoutFoldResult, ProductBacktestResult
@@ -39,6 +45,57 @@ def _checked_fsum(values: Sequence[float], label: str) -> float:
     return total
 
 
+_REPORT_IDENTITY_LOCK = threading.RLock()
+_REPORT_IDENTITY_REGISTRY: dict[str, weakref.ReferenceType[Any]] = {}
+
+
+def _remove_report_identity(
+    identity: str, reference: weakref.ReferenceType[Any]
+) -> None:
+    """Remove only the registry entry whose exact weakref triggered cleanup."""
+    with _REPORT_IDENTITY_LOCK:
+        if _REPORT_IDENTITY_REGISTRY.get(identity) is reference:
+            del _REPORT_IDENTITY_REGISTRY[identity]
+
+
+def _register_report_identity(report: Any, *, fresh: bool = False) -> str:
+    """Associate a random token with this exact live object without retaining it."""
+    identity = secrets.token_hex(32) if fresh else report._acceptance_identity
+    while True:
+        with _REPORT_IDENTITY_LOCK:
+            current = _REPORT_IDENTITY_REGISTRY.get(identity)
+            current_report = current() if current is not None else None
+            if current_report is None or current_report is report:
+                reference = weakref.ref(
+                    report,
+                    lambda dead_ref, token=identity: _remove_report_identity(
+                        token, dead_ref
+                    ),
+                )
+                report._acceptance_identity = identity
+                _REPORT_IDENTITY_REGISTRY[identity] = reference
+                return identity
+        # A live report already owns this token. Generate another outside the lock.
+        identity = secrets.token_hex(32)
+
+
+def _report_identity_is_live(report: Any) -> bool:
+    """Verify that the registry token resolves to this exact live report."""
+    identity = getattr(report, "_acceptance_identity", None)
+    if not isinstance(identity, str) or not identity:
+        return False
+    with _REPORT_IDENTITY_LOCK:
+        reference = _REPORT_IDENTITY_REGISTRY.get(identity)
+        if reference is None:
+            return False
+        registered_report = reference()
+        if registered_report is None:
+            if _REPORT_IDENTITY_REGISTRY.get(identity) is reference:
+                del _REPORT_IDENTITY_REGISTRY[identity]
+            return False
+        return registered_report is report
+
+
 class AggregateMetricBlock(BaseModel):
     """Statistical forecast accuracy metrics for an aggregated cohort or level."""
 
@@ -47,6 +104,8 @@ class AggregateMetricBlock(BaseModel):
     total_observations: int = 0
     evaluated_observations: int = 0
     censored_observations_count: int = 0
+    excluded_observations_count: int = 0
+    candidate_unscored_observations_count: int = 0
     censoring_percentage: float = 0.0
     total_actual_demand: float = 0.0
     total_predicted_demand: float = 0.0
@@ -90,9 +149,19 @@ class LevelEvaluationSummary(BaseModel):
     dimension_value: str
     model_name: str
     horizon_days: int | None = None
-    product_count: int = 0
+    product_count: StrictInt = 0
+    evaluated_product_count: StrictInt = 0
     accuracy: AggregateMetricBlock = Field(default_factory=AggregateMetricBlock)
     operational: OperationalMetricBlock = Field(default_factory=OperationalMetricBlock)
+
+
+@dataclass(frozen=True)
+class _AcceptancePrecisionEvidence:
+    """Immutable, non-serialized exact metrics paired with one report snapshot."""
+
+    wape_improvement_pct: float | None
+    overall_relative_bias_pct: float | None
+    cohort_relative_bias_pct: tuple[tuple[str, str, float | None], ...]
 
 
 class MultiLevelEvaluationReport(BaseModel):
@@ -107,30 +176,237 @@ class MultiLevelEvaluationReport(BaseModel):
     by_demand_pattern: list[LevelEvaluationSummary] = Field(default_factory=list)
     by_product: list[LevelEvaluationSummary] = Field(default_factory=list)
     comparison_vs_baseline: list[dict[str, Any]] = Field(default_factory=list)
+    # Exact values used only by in-process acceptance gates. PrivateAttr keeps
+    # these decision values out of the existing serialized report contract.
+    _acceptance_precision: _AcceptancePrecisionEvidence | None = PrivateAttr(default=None)
+    _acceptance_precision_fingerprint: str | None = PrivateAttr(default=None)
+    _acceptance_identity: str = PrivateAttr(default_factory=lambda: secrets.token_hex(32))
+
+    def _precision_fingerprint(self, evidence: _AcceptancePrecisionEvidence) -> str:
+        public_state = self.model_dump(mode="json")
+        exact_state = {
+            "report_identity": self._acceptance_identity,
+            "wape_improvement_pct": evidence.wape_improvement_pct,
+            "overall_relative_bias_pct": evidence.overall_relative_bias_pct,
+            "cohort_relative_bias_pct": evidence.cohort_relative_bias_pct,
+        }
+        canonical = json.dumps(
+            {"public": public_state, "exact": exact_state},
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=True,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def model_post_init(self, context: Any) -> None:
+        """Register each Pydantic-constructed report after private attrs initialize."""
+        _register_report_identity(self)
+
+    def _bind_acceptance_precision(
+        self,
+        *,
+        wape_improvement_pct: float | None,
+        overall_relative_bias_pct: float | None,
+        cohort_relative_bias_pct: Mapping[tuple[str, str], float | None],
+    ) -> None:
+        if not _report_identity_is_live(self):
+            self._invalidate_copied_precision_binding()
+            return
+        evidence = _AcceptancePrecisionEvidence(
+            wape_improvement_pct=wape_improvement_pct,
+            overall_relative_bias_pct=overall_relative_bias_pct,
+            cohort_relative_bias_pct=tuple(
+                sorted(
+                    (dimension, value, bias)
+                    for (dimension, value), bias in cohort_relative_bias_pct.items()
+                )
+            ),
+        )
+        self._acceptance_precision = evidence
+        try:
+            fingerprint = self._precision_fingerprint(evidence)
+        except (TypeError, ValueError, OverflowError):
+            # Malformed or non-serializable evidence is unavailable, never usable.
+            self._acceptance_precision = None
+            self._acceptance_precision_fingerprint = None
+            return
+        self._acceptance_precision_fingerprint = fingerprint
+
+    def _invalidate_copied_precision_binding(self) -> None:
+        """Give a copied report a new identity and require precision to be recomputed."""
+        self._acceptance_precision = None
+        self._acceptance_precision_fingerprint = None
+        _register_report_identity(self, fresh=True)
+
+    def __copy__(self) -> MultiLevelEvaluationReport:
+        copied = super().__copy__()
+        copied._invalidate_copied_precision_binding()
+        return copied
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> MultiLevelEvaluationReport:
+        copied = super().__deepcopy__(memo)
+        if memo is not None:
+            memo[id(self)] = copied
+        copied._invalidate_copied_precision_binding()
+        return copied
+
+    def _get_acceptance_precision_value(self, key: str) -> Any:
+        evidence = self._acceptance_precision
+        fingerprint = self._acceptance_precision_fingerprint
+        if (
+            evidence is None
+            or fingerprint is None
+            or not _report_identity_is_live(self)
+        ):
+            return None
+        try:
+            if self._precision_fingerprint(evidence) != fingerprint:
+                return None
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+        if key == "wape_improvement_pct":
+            return evidence.wape_improvement_pct
+        if key == "overall_relative_bias_pct":
+            return evidence.overall_relative_bias_pct
+        if key == "cohort_relative_bias_pct":
+            return {
+                (dimension, value): bias
+                for dimension, value, bias in evidence.cohort_relative_bias_pct
+            }
+        return None
 
 
-def _evaluation_population(holdout_fold: HoldoutFoldResult | None) -> list[tuple[str, float]]:
-    """Return validated, uncensored date/actual pairs; empty means detail is unusable."""
+def _evaluation_population(
+    holdout_fold: HoldoutFoldResult | None,
+) -> tuple[list[tuple[str, float | None, bool]] | None, str | None]:
+    """Return complete validated (date, actual, censored) detail or a reason for rejection."""
     if holdout_fold is None or not holdout_fold.predictions:
-        return []
-    population: list[tuple[str, float]] = []
+        return None, "holdout_detail_rows_missing"
+    if (
+        isinstance(holdout_fold.total_horizon_observations, bool)
+        or not isinstance(holdout_fold.total_horizon_observations, int)
+        or holdout_fold.total_horizon_observations <= 0
+        or isinstance(holdout_fold.evaluated_observations, bool)
+        or not isinstance(holdout_fold.evaluated_observations, int)
+        or holdout_fold.evaluated_observations < 0
+        or isinstance(holdout_fold.censored_observations_count, bool)
+        or not isinstance(holdout_fold.censored_observations_count, int)
+        or holdout_fold.censored_observations_count < 0
+        or isinstance(holdout_fold.excluded_observations_count, bool)
+        or not isinstance(holdout_fold.excluded_observations_count, int)
+        or holdout_fold.excluded_observations_count < 0
+        or isinstance(holdout_fold.candidate_unscored_observations_count, bool)
+        or not isinstance(holdout_fold.candidate_unscored_observations_count, int)
+        or holdout_fold.candidate_unscored_observations_count < 0
+        or holdout_fold.total_horizon_observations
+        != holdout_fold.evaluated_observations + holdout_fold.censored_observations_count + holdout_fold.excluded_observations_count + holdout_fold.candidate_unscored_observations_count
+    ):
+        return None, "holdout_summary_observation_counts_invalid"
+    if not holdout_fold.validation_start_date or not holdout_fold.validation_end_date:
+        return None, "holdout_validation_dates_missing"
+    try:
+        start = date.fromisoformat(holdout_fold.validation_start_date)
+        end = date.fromisoformat(holdout_fold.validation_end_date)
+    except (TypeError, ValueError):
+        return None, "holdout_validation_dates_invalid"
+    expected_days = (end - start).days + 1
+    if (
+        start.isoformat() != holdout_fold.validation_start_date
+        or end.isoformat() != holdout_fold.validation_end_date
+        or expected_days != holdout_fold.total_horizon_observations
+    ):
+        return None, "holdout_date_range_count_mismatch"
+
+    population: list[tuple[str, float | None, bool]] = []
     seen_dates: set[str] = set()
+    censored_count = 0
+    evaluated_count = 0
+    excluded_count = 0
+    candidate_unscored_count = 0
     for point in holdout_fold.predictions:
-        if "actual" not in point or not isinstance(point.get("date"), str):
-            return []
-        if not isinstance(point.get("is_censored", False), bool):
-            return []
+        if not isinstance(point, Mapping) or "actual" not in point:
+            return None, "holdout_detail_row_invalid"
+        business_date = point.get("date")
+        if not isinstance(business_date, str):
+            return None, "holdout_detail_date_invalid"
+        try:
+            parsed_date = date.fromisoformat(business_date)
+        except ValueError:
+            return None, "holdout_detail_date_invalid"
+        if parsed_date.isoformat() != business_date:
+            return None, "holdout_detail_date_invalid"
+        if business_date in seen_dates:
+            return None, "holdout_detail_duplicate_date"
+        seen_dates.add(business_date)
+        if "is_censored" not in point or not isinstance(point["is_censored"], bool):
+            return None, "holdout_detail_censor_flag_invalid"
+        is_censored = point["is_censored"]
+        is_excluded = point.get("is_excluded", False)
+        is_candidate_unscored = point.get("is_candidate_unscored", False)
+        if (
+            not isinstance(is_excluded, bool)
+            or not isinstance(is_candidate_unscored, bool)
+            or sum((is_censored, is_excluded, is_candidate_unscored)) > 1
+        ):
+            return None, "holdout_detail_exclusion_flag_invalid"
+        if is_excluded:
+            if point["actual"] is not None:
+                return None, "excluded_holdout_actual_must_be_missing"
+            excluded_count += 1
+            continue
+        if is_censored:
+            censored_count += 1
+            actual_value = point["actual"]
+            if actual_value is not None:
+                try:
+                    actual_value = float(actual_value)
+                except (TypeError, ValueError, OverflowError):
+                    return None, "holdout_detail_actual_invalid"
+                if isinstance(point["actual"], bool) or not math.isfinite(actual_value) or actual_value < 0:
+                    return None, "holdout_detail_actual_invalid"
+            population.append((business_date, actual_value, True))
+            continue
+        if is_candidate_unscored:
+            try:
+                actual = float(point["actual"])
+            except (TypeError, ValueError, OverflowError):
+                return None, "candidate_unscored_actual_invalid"
+            if isinstance(point["actual"], bool) or not math.isfinite(actual) or actual < 0:
+                return None, "candidate_unscored_actual_invalid"
+            candidate_unscored_count += 1
+            continue
         try:
             actual = float(point["actual"])
         except (TypeError, ValueError, OverflowError):
-            return []
-        business_date = point["date"]
-        if not math.isfinite(actual) or actual < 0 or business_date in seen_dates:
-            return []
-        seen_dates.add(business_date)
-        if not point.get("is_censored", False):
-            population.append((business_date, actual))
-    return population
+            return None, "holdout_detail_actual_invalid"
+        if isinstance(point["actual"], bool) or not math.isfinite(actual) or actual < 0:
+            return None, "holdout_detail_actual_invalid"
+        evaluated_count += 1
+        population.append((business_date, actual, False))
+
+    expected_dates = {
+        (start + timedelta(days=offset)).isoformat()
+        for offset in range(holdout_fold.total_horizon_observations)
+    }
+    if len(population) + excluded_count + candidate_unscored_count != holdout_fold.total_horizon_observations or seen_dates != expected_dates:
+        return None, "holdout_detail_date_coverage_mismatch"
+    if evaluated_count != holdout_fold.evaluated_observations:
+        return None, "holdout_detail_evaluated_count_mismatch"
+    if censored_count != holdout_fold.censored_observations_count:
+        return None, "holdout_detail_censored_count_mismatch"
+    if excluded_count != holdout_fold.excluded_observations_count:
+        return None, "holdout_detail_excluded_count_mismatch"
+    if candidate_unscored_count != holdout_fold.candidate_unscored_observations_count:
+        return None, "holdout_detail_candidate_unscored_count_mismatch"
+    uncensored_actuals = [actual for _, actual, is_censored in population if not is_censored and actual is not None]
+    try:
+        detail_actual_total = _checked_fsum(uncensored_actuals, "holdout detail actual demand")
+    except ValueError:
+        return None, "holdout_detail_actual_total_invalid"
+    if holdout_fold.actual_demand_sum != detail_actual_total:
+        return None, "holdout_summary_actual_total_mismatch"
+    return sorted(population, key=lambda item: item[0]), None
 
 
 def compute_aggregate_metric_block(
@@ -323,11 +599,21 @@ class MultiLevelEvaluationEngine:
             )
 
         # 3. Pairwise comparison against baseline
-        comparison_rows = self._build_baseline_comparison(
+        comparison_rows, exact_wape_improvement = self._build_baseline_comparison(
             overall_items, baseline_items, baseline_model=baseline_model
         )
 
-        return MultiLevelEvaluationReport(
+        exact_cohort_bias: dict[tuple[str, str], float | None] = {}
+        for dimension_name, groups in (
+            ("category", category_groups),
+            ("demand_pattern", pattern_groups),
+        ):
+            for dimension_value, items in groups.items():
+                exact_cohort_bias[(dimension_name, str(dimension_value))] = (
+                    self._exact_relative_bias(items)
+                )
+
+        report = MultiLevelEvaluationReport(
             total_products_evaluated=total_unique_products,
             overall_pooled=[overall_summary],
             by_horizon=horizon_summaries,
@@ -336,6 +622,36 @@ class MultiLevelEvaluationEngine:
             by_product=product_summaries,
             comparison_vs_baseline=comparison_rows,
         )
+        report._bind_acceptance_precision(
+            wape_improvement_pct=exact_wape_improvement,
+            overall_relative_bias_pct=self._exact_relative_bias(overall_items),
+            cohort_relative_bias_pct=exact_cohort_bias,
+        )
+        return report
+
+    @staticmethod
+    def _exact_relative_bias(items: list[dict[str, Any]]) -> float | None:
+        """Return unrounded pooled relative bias for in-process gate decisions."""
+        valid_items = [
+            item for item in items
+            if item["evaluated_obs"] > 0 and item["absolute_error_sum"] is not None
+        ]
+        if not valid_items:
+            return None
+        actual = _checked_fsum(
+            [item["actual_demand_sum"] for item in valid_items],
+            "acceptance actual demand",
+        )
+        predicted = _checked_fsum(
+            [item["predicted_demand_sum"] for item in valid_items],
+            "acceptance predicted demand",
+        )
+        if actual <= 0.0:
+            return None
+        bias = ((predicted - actual) / actual) * 100.0
+        if not math.isfinite(bias):
+            raise ValueError("acceptance relative bias is non-finite.")
+        return bias
 
     def _extract_evaluation_items(self, model_spec: str) -> list[dict[str, Any]]:
         """Extract flat evaluation items from backtest results."""
@@ -371,6 +687,8 @@ class MultiLevelEvaluationEngine:
             is_failed = bool(holdout_fold and holdout_fold.evaluation_status == "failed")
             is_successful = bool(holdout_fold and holdout_fold.evaluation_status == "evaluated")
             censored_count = holdout_fold.censored_observations_count if holdout_fold else 0
+            excluded_count = holdout_fold.excluded_observations_count if holdout_fold else 0
+            candidate_unscored_count = holdout_fold.candidate_unscored_observations_count if holdout_fold else 0
             evaluated_obs = holdout_fold.evaluated_observations if holdout_fold else 0
             total_obs = holdout_fold.total_horizon_observations if holdout_fold else 0
             exact_errors_available = bool(
@@ -383,19 +701,13 @@ class MultiLevelEvaluationEngine:
                 and holdout_fold.absolute_error_sum >= 0
                 and holdout_fold.squared_error_sum >= 0
                 and evaluated_obs > 0
-                and total_obs == evaluated_obs + censored_count
+                and total_obs == evaluated_obs + censored_count + excluded_count + candidate_unscored_count
             )
-            evaluation_population = _evaluation_population(holdout_fold)
-            accuracy_total_obs = (
-                total_obs
-                if exact_errors_available
-                else total_obs
-                if holdout_fold
-                and holdout_fold.evaluation_status == "insufficient_observations"
-                and total_obs == censored_count
-                else 0
-            )
+            evaluation_population, population_error = _evaluation_population(holdout_fold)
+            accuracy_total_obs = total_obs if holdout_fold and population_error is None else 0
             accuracy_censored_count = censored_count if accuracy_total_obs else 0
+            accuracy_excluded_count = excluded_count if accuracy_total_obs else 0
+            accuracy_candidate_unscored_count = candidate_unscored_count if accuracy_total_obs else 0
 
             items.append({
                 "product_key": res.product_key,
@@ -422,11 +734,14 @@ class MultiLevelEvaluationEngine:
                 "rmse": holdout_fold.rmse if holdout_fold else None,
                 "wape": holdout_fold.wape if holdout_fold else None,
                 "censored_count": accuracy_censored_count,
+                "excluded_count": accuracy_excluded_count,
+                "candidate_unscored_count": accuracy_candidate_unscored_count,
                 "evaluated_obs": evaluated_obs if exact_errors_available else 0,
                 "total_obs": accuracy_total_obs,
                 "validation_start_date": holdout_fold.validation_start_date if holdout_fold else None,
                 "validation_end_date": holdout_fold.validation_end_date if holdout_fold else None,
                 "evaluation_population": evaluation_population,
+                "evaluation_population_error": population_error,
             })
 
         return items
@@ -490,9 +805,12 @@ class MultiLevelEvaluationEngine:
             it for it in items
             if it["evaluated_obs"] > 0 and it["absolute_error_sum"] is not None
         ]
+        evaluated_product_count = len({it["product_key"] for it in valid_items})
         total_obs = sum(it["total_obs"] for it in items)
         evaluated_obs = sum(it["evaluated_obs"] for it in valid_items)
         censored_obs = sum(it["censored_count"] for it in items)
+        excluded_obs = sum(it.get("excluded_count", 0) for it in items)
+        candidate_unscored_obs = sum(it.get("candidate_unscored_count", 0) for it in items)
         censoring_pct = round((censored_obs / total_obs) * 100.0, 2) if total_obs > 0 else 0.0
 
         if evaluated_obs == 0:
@@ -500,6 +818,8 @@ class MultiLevelEvaluationEngine:
                 total_observations=total_obs,
                 evaluated_observations=0,
                 censored_observations_count=censored_obs,
+                excluded_observations_count=excluded_obs,
+                candidate_unscored_observations_count=candidate_unscored_obs,
                 censoring_percentage=censoring_pct,
             )
         else:
@@ -522,6 +842,8 @@ class MultiLevelEvaluationEngine:
                 total_observations=total_obs,
                 evaluated_observations=evaluated_obs,
                 censored_observations_count=censored_obs,
+                excluded_observations_count=excluded_obs,
+                candidate_unscored_observations_count=candidate_unscored_obs,
                 censoring_percentage=censoring_pct,
                 total_actual_demand=round(total_actual, 4),
                 total_predicted_demand=round(total_pred, 4),
@@ -541,6 +863,7 @@ class MultiLevelEvaluationEngine:
             model_name=model_name,
             horizon_days=horizon_days,
             product_count=product_count,
+            evaluated_product_count=evaluated_product_count,
             accuracy=acc_block,
             operational=op_block,
         )
@@ -551,12 +874,13 @@ class MultiLevelEvaluationEngine:
         baseline_items: list[dict[str, Any]],
         *,
         baseline_model: str,
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], float | None]:
         """Compare candidate and baseline only on verified paired holdout populations."""
         target_by_product = {it["product_key"]: it for it in target_items}
         baseline_by_product = {it["product_key"]: it for it in baseline_items}
         paired: list[tuple[dict[str, Any], dict[str, Any]]] = []
         excluded: dict[str, int] = {}
+        pair_exclusion_by_product: dict[str, str] = {}
         for product_key in sorted(set(target_by_product) | set(baseline_by_product)):
             target = target_by_product.get(product_key)
             baseline = baseline_by_product.get(product_key)
@@ -577,35 +901,27 @@ class MultiLevelEvaluationEngine:
                 or target["validation_end_date"] != baseline["validation_end_date"]
             ):
                 reason = "incompatible_holdout_period_or_horizon"
-            elif (
-                len(target["evaluation_population"]) != target["evaluated_obs"]
-                or len(baseline["evaluation_population"]) != baseline["evaluated_obs"]
-            ):
-                reason = "actual_population_details_unavailable"
+            elif target["evaluation_population"] is None or baseline["evaluation_population"] is None:
+                reason = (
+                    target["evaluation_population_error"]
+                    or baseline["evaluation_population_error"]
+                    or "actual_population_details_unavailable"
+                )
             elif len(target["evaluation_population"]) != len(baseline["evaluation_population"]):
                 reason = "different_actual_demand_population"
-            elif (
-                not math.isclose(
-                    sum(actual for _, actual in target["evaluation_population"]),
-                    target["actual_demand_sum"], rel_tol=0.0, abs_tol=1e-4,
-                )
-                or not math.isclose(
-                    sum(actual for _, actual in baseline["evaluation_population"]),
-                    baseline["actual_demand_sum"], rel_tol=0.0, abs_tol=1e-4,
-                )
-            ):
-                reason = "detailed_actual_demand_sum_mismatch"
             elif any(
                 target_date != baseline_date
-                or not math.isclose(target_actual, baseline_actual, rel_tol=0.0, abs_tol=1e-4)
-                for (target_date, target_actual), (baseline_date, baseline_actual)
+                or target_actual != baseline_actual
+                or target_censored != baseline_censored
+                for (target_date, target_actual, target_censored), (baseline_date, baseline_actual, baseline_censored)
                 in zip(target["evaluation_population"], baseline["evaluation_population"])
             ):
-                reason = "different_actual_demand_population"
+                reason = "different_actual_or_censoring_population"
             elif target["evaluated_obs"] != baseline["evaluated_obs"]:
                 reason = "different_evaluated_observation_count"
             if reason:
                 excluded[reason] = excluded.get(reason, 0) + 1
+                pair_exclusion_by_product[product_key] = reason
             else:
                 paired.append((target, baseline))
 
@@ -618,18 +934,76 @@ class MultiLevelEvaluationEngine:
         if any(value is not None and not math.isfinite(value) for value in (target_wape, base_wape)):
             raise ValueError("paired comparison produced a non-finite WAPE.")
 
+        # Preserve exact, paired cohort totals for acceptance gates. The public
+        # accuracy summaries above are rounded for display and cannot support
+        # cohort regression decisions without losing threshold precision.
+        cohort_wape_comparisons: list[dict[str, Any]] = []
+        cohort_dimensions = ("category", "demand_pattern", "horizon_days")
+        target_by_product = {it["product_key"]: it for it in target_items}
+        baseline_by_product = {it["product_key"]: it for it in baseline_items}
+        paired_by_product = {t["product_key"]: (t, b) for t, b in paired}
+        for dimension in cohort_dimensions:
+            cohort_products: dict[Any, set[str]] = defaultdict(set)
+            for product_key in sorted(set(target_by_product) | set(baseline_by_product)):
+                item = target_by_product.get(product_key) or baseline_by_product[product_key]
+                cohort_products[item[dimension]].add(product_key)
+            for dimension_value, product_keys in sorted(cohort_products.items(), key=lambda item: str(item[0])):
+                cohort_pairs = [
+                    paired_by_product[key]
+                    for key in sorted(product_keys)
+                    if key in paired_by_product
+                ]
+                cohort_exclusions: dict[str, int] = {}
+                for key in sorted(product_keys):
+                    reason = pair_exclusion_by_product.get(key)
+                    if reason:
+                        cohort_exclusions[reason] = cohort_exclusions.get(reason, 0) + 1
+                cohort_target_actual = _checked_fsum(
+                    [t["actual_demand_sum"] for t, _ in cohort_pairs], "cohort target actual demand"
+                )
+                cohort_baseline_actual = _checked_fsum(
+                    [b["actual_demand_sum"] for _, b in cohort_pairs], "cohort baseline actual demand"
+                )
+                cohort_target_error = _checked_fsum(
+                    [t["absolute_error_sum"] for t, _ in cohort_pairs], "cohort target absolute error"
+                )
+                cohort_baseline_error = _checked_fsum(
+                    [b["absolute_error_sum"] for _, b in cohort_pairs], "cohort baseline absolute error"
+                )
+                candidate_cohort_wape = (
+                    cohort_target_error / cohort_target_actual * 100.0
+                    if cohort_target_actual > 0 else None
+                )
+                baseline_cohort_wape = (
+                    cohort_baseline_error / cohort_baseline_actual * 100.0
+                    if cohort_baseline_actual > 0 else None
+                )
+                cohort_wape_comparisons.append({
+                    "dimension_name": dimension,
+                    "dimension_value": dimension_value,
+                    "product_count": len(product_keys),
+                    "included_paired_products": len(cohort_pairs),
+                    "excluded_paired_products": len(product_keys) - len(cohort_pairs),
+                    "exclusion_reasons": cohort_exclusions,
+                    "baseline_pooled_wape": baseline_cohort_wape,
+                    "target_pooled_wape": candidate_cohort_wape,
+                })
+
         wape_improvement = None
         if base_wape is not None and target_wape is not None and base_wape > 0:
-            wape_improvement = round(((base_wape - target_wape) / base_wape) * 100.0, 2)
+            wape_improvement = ((base_wape - target_wape) / base_wape) * 100.0
+            if not math.isfinite(wape_improvement):
+                raise ValueError("paired WAPE improvement is non-finite.")
 
         return [
             {
                 "baseline_model": baseline_model,
                 "baseline_pooled_wape": round(base_wape, 2) if base_wape is not None else None,
                 "target_pooled_wape": round(target_wape, 2) if target_wape is not None else None,
-                "wape_improvement_pct": wape_improvement,
+                "wape_improvement_pct": round(wape_improvement, 2) if wape_improvement is not None else None,
                 "included_paired_products": len(paired),
                 "excluded_paired_products": sum(excluded.values()),
                 "exclusion_reasons": excluded,
+                "cohort_wape_comparisons": cohort_wape_comparisons,
             }
-        ]
+        ], wape_improvement

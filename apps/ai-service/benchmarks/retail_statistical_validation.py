@@ -20,11 +20,63 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DEFAULT_BOOTSTRAP_REPLICATES: int = 2000
 DEFAULT_BOOTSTRAP_SEED: int = 7308
 MIN_PRODUCTS_FOR_BOOTSTRAP: int = 5
+
+
+def _finite_fsum(values: Sequence[float], label: str) -> float:
+    """Sum finite numeric evidence without allowing overflow into a report."""
+    try:
+        total = math.fsum(values)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{label} is not representable as a finite value") from None
+    if not math.isfinite(total):
+        raise ValueError(f"{label} is not representable as a finite value")
+    return total
+
+
+def _finite_nonnegative(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{label} must be a non-negative numeric value")
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise ValueError(f"{label} must be finite") from None
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{label} must be finite and non-negative")
+    return number
+
+
+def _finite_percent(numerator: float, denominator: float, label: str) -> float:
+    if denominator <= 0 or not math.isfinite(denominator):
+        raise ValueError(f"{label} denominator must be finite and positive")
+    result = (numerator / denominator) * 100.0
+    if not math.isfinite(result):
+        raise ValueError(f"{label} is not representable as a finite value")
+    return result
+
+
+def _detail_totals(
+    actuals: Sequence[float], baseline_predictions: Sequence[float], candidate_predictions: Sequence[float]
+) -> tuple[float, float, float]:
+    actual_total = _finite_fsum(actuals, "Detailed actual-demand total")
+    baseline_error = _finite_fsum(
+        [abs(prediction - actual) for actual, prediction in zip(actuals, baseline_predictions)],
+        "Detailed baseline absolute-error total",
+    )
+    candidate_error = _finite_fsum(
+        [abs(prediction - actual) for actual, prediction in zip(actuals, candidate_predictions)],
+        "Detailed candidate absolute-error total",
+    )
+    return actual_total, baseline_error, candidate_error
+
+
+def _totals_match(left: float, right: float) -> bool:
+    """Allow floating-point representation error when checking large detail totals."""
+    return math.isclose(left, right, rel_tol=1e-12, abs_tol=1e-4)
 
 
 class PairedObservationDetail(BaseModel):
@@ -106,9 +158,68 @@ class BootstrapConfidenceIntervalReport(BaseModel):
                 "Product-level bootstrap resampling measures uncertainty across sampled products. "
                 "It does not automatically model or capture temporal autocorrelation / dependence within "
                 "each product's chronological series."
-            )
+            ),
+            (
+                "The percentile interval is conditional on the frozen holdout observations and the observed "
+                "paired product population. Its interpretation relies on products being exchangeable draws "
+                "from the product population of interest; shared calendar shocks and future-time uncertainty "
+                "are not estimated."
+            ),
+            (
+                "The estimand is the difference between candidate and baseline pooled WAPE, recomputed from "
+                "resampled paired absolute-error and actual-demand totals. A confidence interval is not the "
+                "probability that a model is better, and statistical significance is not a calibrated probability."
+            ),
         ]
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_boolean_numeric_evidence(cls, values: Any) -> Any:
+        """Reject malformed numeric evidence before Pydantic can coerce it."""
+        if isinstance(values, dict):
+            integer_fields = (
+                "number_of_paired_products",
+                "number_of_excluded_products",
+                "bootstrap_replicates_requested",
+                "bootstrap_replicates_valid",
+                "zero_demand_replicates_skipped",
+                "bootstrap_seed",
+            )
+            float_fields = (
+                "confidence_level_pct",
+                "valid_replicate_pct",
+                "baseline_pooled_wape",
+                "candidate_pooled_wape",
+                "absolute_wape_improvement",
+                "relative_wape_improvement_pct",
+                "ci_lower_bound",
+                "ci_upper_bound",
+            )
+            for field_name in integer_fields:
+                if field_name not in values:
+                    continue
+                value = values[field_name]
+                if isinstance(value, bool) or isinstance(value, str) or not isinstance(value, int):
+                    raise ValueError(f"{field_name} must be an integer numeric value.")
+            for field_name in float_fields:
+                if field_name not in values:
+                    continue
+                value = values[field_name]
+                if value is None:
+                    continue
+                if isinstance(value, bool) or isinstance(value, str) or not isinstance(value, (int, float)):
+                    raise ValueError(f"{field_name} must be a numeric value, not a string or boolean.")
+                if isinstance(value, float) and not math.isfinite(value):
+                    raise ValueError(f"{field_name} must be finite.")
+            for field_name in (
+                "is_ci_usable",
+                "ci_excludes_zero",
+                "is_statistically_significant",
+            ):
+                if field_name in values and not isinstance(values[field_name], bool):
+                    raise ValueError(f"{field_name} must be a boolean.")
+        return values
 
 
 def calculate_paired_product_bootstrap_ci(
@@ -146,15 +257,19 @@ def calculate_paired_product_bootstrap_ci(
         raise ValueError("min_products must be a positive integer.")
     if isinstance(seed, bool) or not isinstance(seed, int):
         raise ValueError("seed must be an integer.")
-    if (
-        isinstance(confidence_level, bool)
-        or not isinstance(confidence_level, (int, float))
-        or not math.isfinite(float(confidence_level))
-        or not (0.5 < confidence_level < 1.0)
+    if isinstance(confidence_level, bool) or not isinstance(confidence_level, (int, float)):
+        raise ValueError("confidence_level must be between 0.5 and 1.0.")
+
+    try:
+        normalized_confidence_level = float(confidence_level)
+    except (OverflowError, TypeError, ValueError):
+        raise ValueError("confidence_level must be between 0.5 and 1.0.") from None
+    if not math.isfinite(normalized_confidence_level) or not (
+        0.5 < normalized_confidence_level < 1.0
     ):
         raise ValueError("confidence_level must be between 0.5 and 1.0.")
 
-    confidence_level = float(confidence_level)
+    confidence_level = normalized_confidence_level
 
     # 1. Filter and validate paired products
     valid_pairs: list[PairedProductObservation] = []
@@ -267,19 +382,26 @@ def calculate_paired_product_bootstrap_ci(
                 continue
 
             evaluated_details = [d for d in p.observation_details if not d.is_censored]
-            detail_actual = sum(d.actual_demand for d in evaluated_details)
-            baseline_error = sum(abs(d.baseline_prediction - d.actual_demand) for d in evaluated_details)
-            candidate_error = sum(abs(d.candidate_prediction - d.actual_demand) for d in evaluated_details)
+            try:
+                detail_actual, baseline_error, candidate_error = _detail_totals(
+                    [d.actual_demand for d in evaluated_details],
+                    [d.baseline_prediction for d in evaluated_details],
+                    [d.candidate_prediction for d in evaluated_details],
+                )
+            except ValueError:
+                reason = "unrepresentable_detailed_metric_total"
+                exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
+                continue
             if (
-                not math.isclose(detail_actual, p.baseline_actual_demand, rel_tol=0.0, abs_tol=1e-4)
-                or not math.isclose(detail_actual, p.candidate_actual_demand, rel_tol=0.0, abs_tol=1e-4)
+                not _totals_match(detail_actual, p.baseline_actual_demand)
+                or not _totals_match(detail_actual, p.candidate_actual_demand)
             ):
                 reason = "mismatched_detailed_actual_demand_total"
                 exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
                 continue
             if (
-                not math.isclose(baseline_error, p.baseline_abs_error, rel_tol=0.0, abs_tol=1e-4)
-                or not math.isclose(candidate_error, p.candidate_abs_error, rel_tol=0.0, abs_tol=1e-4)
+                not _totals_match(baseline_error, p.baseline_abs_error)
+                or not _totals_match(candidate_error, p.candidate_abs_error)
             ):
                 reason = "mismatched_detailed_error_total"
                 exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
@@ -346,20 +468,31 @@ def calculate_paired_product_bootstrap_ci(
                 exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
                 continue
 
-            baseline_actual = sum(d.actual_demand for d in baseline_eval)
-            candidate_actual = sum(d.actual_demand for d in candidate_eval)
-            baseline_error = sum(abs(d.prediction - d.actual_demand) for d in baseline_eval)
-            candidate_error = sum(abs(d.prediction - d.actual_demand) for d in candidate_eval)
+            try:
+                baseline_actual, baseline_error, _ = _detail_totals(
+                    [d.actual_demand for d in baseline_eval],
+                    [d.prediction for d in baseline_eval],
+                    [d.prediction for d in baseline_eval],
+                )
+                candidate_actual, _, candidate_error = _detail_totals(
+                    [d.actual_demand for d in candidate_eval],
+                    [d.prediction for d in candidate_eval],
+                    [d.prediction for d in candidate_eval],
+                )
+            except ValueError:
+                reason = "unrepresentable_detailed_metric_total"
+                exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
+                continue
             if (
-                not math.isclose(baseline_actual, p.baseline_actual_demand, rel_tol=0.0, abs_tol=1e-4)
-                or not math.isclose(candidate_actual, p.candidate_actual_demand, rel_tol=0.0, abs_tol=1e-4)
+                not _totals_match(baseline_actual, p.baseline_actual_demand)
+                or not _totals_match(candidate_actual, p.candidate_actual_demand)
             ):
                 reason = "mismatched_detailed_actual_demand_total"
                 exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
                 continue
             if (
-                not math.isclose(baseline_error, p.baseline_abs_error, rel_tol=0.0, abs_tol=1e-4)
-                or not math.isclose(candidate_error, p.candidate_abs_error, rel_tol=0.0, abs_tol=1e-4)
+                not _totals_match(baseline_error, p.baseline_abs_error)
+                or not _totals_match(candidate_error, p.candidate_abs_error)
             ):
                 reason = "mismatched_detailed_error_total"
                 exclusion_counts[reason] = exclusion_counts.get(reason, 0) + 1
@@ -403,9 +536,24 @@ def calculate_paired_product_bootstrap_ci(
         )
 
     # 2. Compute full-sample point estimates
-    total_actual = sum(p.baseline_actual_demand for p in valid_pairs)
-    baseline_total_err = sum(p.baseline_abs_error for p in valid_pairs)
-    candidate_total_err = sum(p.candidate_abs_error for p in valid_pairs)
+    try:
+        total_actual = _finite_fsum([p.baseline_actual_demand for p in valid_pairs], "Total actual demand")
+        baseline_total_err = _finite_fsum([p.baseline_abs_error for p in valid_pairs], "Baseline error total")
+        candidate_total_err = _finite_fsum([p.candidate_abs_error for p in valid_pairs], "Candidate error total")
+    except ValueError:
+        return BootstrapConfidenceIntervalReport(
+            baseline_model=baseline_model_name,
+            candidate_model=candidate_model_name,
+            number_of_paired_products=n_valid,
+            number_of_excluded_products=n_excluded,
+            exclusion_reasons=exclusion_counts,
+            bootstrap_replicates_requested=num_replicates,
+            bootstrap_replicates_valid=0,
+            bootstrap_seed=seed,
+            confidence_level_pct=confidence_level * 100.0,
+            statistical_conclusion="Inconclusive: Aggregate metric evidence is not representable.",
+            insufficient_evidence_reason="A full-sample numerator or denominator overflowed finite numeric range.",
+        )
 
     # Check for zero total actual demand
     if total_actual <= 0.0:
@@ -426,35 +574,107 @@ def calculate_paired_product_bootstrap_ci(
             insufficient_evidence_reason="Total evaluated actual demand across all products is 0.",
         )
 
-    baseline_wape = (baseline_total_err / total_actual) * 100.0
-    candidate_wape = (candidate_total_err / total_actual) * 100.0
+    try:
+        baseline_wape = _finite_percent(baseline_total_err, total_actual, "Baseline pooled WAPE")
+        candidate_wape = _finite_percent(candidate_total_err, total_actual, "Candidate pooled WAPE")
+    except ValueError:
+        return BootstrapConfidenceIntervalReport(
+            baseline_model=baseline_model_name,
+            candidate_model=candidate_model_name,
+            number_of_paired_products=n_valid,
+            number_of_excluded_products=n_excluded,
+            exclusion_reasons=exclusion_counts,
+            bootstrap_replicates_requested=num_replicates,
+            bootstrap_replicates_valid=0,
+            bootstrap_seed=seed,
+            confidence_level_pct=confidence_level * 100.0,
+            statistical_conclusion="Inconclusive: A pooled WAPE is not representable.",
+            insufficient_evidence_reason="A full-sample WAPE calculation exceeded finite numeric range.",
+        )
     abs_improvement = baseline_wape - candidate_wape
-    rel_improvement = (abs_improvement / baseline_wape * 100.0) if baseline_wape > 0 else None
+    if not math.isfinite(abs_improvement):
+        rel_improvement = None
+    elif baseline_wape > 0:
+        try:
+            rel_improvement = _finite_percent(abs_improvement, baseline_wape, "Relative WAPE improvement")
+        except ValueError:
+            rel_improvement = None
+    else:
+        rel_improvement = None
+    if not math.isfinite(abs_improvement) or (baseline_wape > 0 and rel_improvement is None):
+        return BootstrapConfidenceIntervalReport(
+            baseline_model=baseline_model_name,
+            candidate_model=candidate_model_name,
+            number_of_paired_products=n_valid,
+            number_of_excluded_products=n_excluded,
+            exclusion_reasons=exclusion_counts,
+            bootstrap_replicates_requested=num_replicates,
+            bootstrap_replicates_valid=0,
+            bootstrap_seed=seed,
+            confidence_level_pct=confidence_level * 100.0,
+            statistical_conclusion="Inconclusive: A derived improvement is not representable.",
+            insufficient_evidence_reason="A full-sample improvement calculation exceeded finite numeric range.",
+        )
 
     # 3. Paired Product-Level Bootstrap Resampling
     rng = random.Random(seed)
     bootstrap_improvements: list[float] = []
     zero_demand_skipped = 0
+    numerically_invalid_replicates = 0
 
     for _ in range(num_replicates):
         # Sample products with replacement
         sample = rng.choices(valid_pairs, k=n_valid)
 
-        sample_actual = sum(p.baseline_actual_demand for p in sample)
+        try:
+            sample_actual = _finite_fsum([p.baseline_actual_demand for p in sample], "Replicate actual demand")
+        except ValueError:
+            numerically_invalid_replicates += 1
+            continue
         if sample_actual <= 0.0:
             zero_demand_skipped += 1
             continue
 
-        sample_base_err = sum(p.baseline_abs_error for p in sample)
-        sample_cand_err = sum(p.candidate_abs_error for p in sample)
-
-        sample_base_wape = (sample_base_err / sample_actual) * 100.0
-        sample_cand_wape = (sample_cand_err / sample_actual) * 100.0
+        try:
+            sample_base_err = _finite_fsum([p.baseline_abs_error for p in sample], "Replicate baseline error")
+            sample_cand_err = _finite_fsum([p.candidate_abs_error for p in sample], "Replicate candidate error")
+            sample_base_wape = _finite_percent(sample_base_err, sample_actual, "Replicate baseline WAPE")
+            sample_cand_wape = _finite_percent(sample_cand_err, sample_actual, "Replicate candidate WAPE")
+        except ValueError:
+            numerically_invalid_replicates += 1
+            continue
         sample_diff = sample_base_wape - sample_cand_wape
+        if not math.isfinite(sample_diff):
+            numerically_invalid_replicates += 1
+            continue
         bootstrap_improvements.append(sample_diff)
 
     valid_replicates = len(bootstrap_improvements)
     valid_replicate_pct = round((valid_replicates / num_replicates) * 100.0, 2) if num_replicates > 0 else 0.0
+
+    if numerically_invalid_replicates:
+        return BootstrapConfidenceIntervalReport(
+            baseline_model=baseline_model_name,
+            candidate_model=candidate_model_name,
+            number_of_paired_products=n_valid,
+            number_of_excluded_products=n_excluded,
+            exclusion_reasons=exclusion_counts,
+            bootstrap_replicates_requested=num_replicates,
+            bootstrap_replicates_valid=valid_replicates,
+            zero_demand_replicates_skipped=zero_demand_skipped,
+            valid_replicate_pct=valid_replicate_pct,
+            is_ci_usable=False,
+            bootstrap_seed=seed,
+            confidence_level_pct=confidence_level * 100.0,
+            baseline_pooled_wape=round(baseline_wape, 2),
+            candidate_pooled_wape=round(candidate_wape, 2),
+            absolute_wape_improvement=round(abs_improvement, 2),
+            relative_wape_improvement_pct=round(rel_improvement, 2) if rel_improvement is not None else None,
+            statistical_conclusion="Inconclusive: Bootstrap replicates produced unrepresentable metrics.",
+            insufficient_evidence_reason=(
+                f"{numerically_invalid_replicates} bootstrap replicates had unrepresentable aggregate or derived metrics."
+            ),
+        )
 
     minimum_usable_replicates = math.ceil(num_replicates * 0.5)
     if valid_replicates < minimum_usable_replicates:
@@ -537,6 +757,10 @@ def _linear_percentile(sorted_values: Sequence[float], percentile: float) -> flo
     """Type-7 linear percentile: h=(n-1)p with interpolation between neighbors."""
     if not sorted_values:
         raise ValueError("At least one value is required to calculate a percentile.")
+    if not math.isfinite(percentile) or not 0.0 <= percentile <= 100.0:
+        raise ValueError("Percentile must be finite and between 0 and 100.")
+    if any(not math.isfinite(value) for value in sorted_values):
+        raise ValueError("Percentile values must all be finite.")
     probability = percentile / 100.0
     position = (len(sorted_values) - 1) * probability
     lower = math.floor(position)
@@ -544,4 +768,7 @@ def _linear_percentile(sorted_values: Sequence[float], percentile: float) -> flo
     if lower == upper:
         return float(sorted_values[lower])
     weight = position - lower
-    return float(sorted_values[lower] * (1.0 - weight) + sorted_values[upper] * weight)
+    result = float(sorted_values[lower] * (1.0 - weight) + sorted_values[upper] * weight)
+    if not math.isfinite(result):
+        raise ValueError("Percentile result is not representable as a finite value.")
+    return result

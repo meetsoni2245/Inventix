@@ -165,7 +165,7 @@ def forecast_product_advanced(
     eval_horizon_days: int | None = None,
     window_days: int = DEFAULT_WINDOW_DAYS,
     stockout_periods: Sequence[Mapping[str, Any]] | None = None,
-    missing_date_policy: Literal["impute_zero", "exclude"] = "impute_zero",
+    missing_date_policy: Literal["impute_zero", "exclude"] = "exclude",
     censor_confirmed_stockouts: bool = True,
     censor_suspected_stockouts: bool = False,
     min_successful_folds: int = 2,

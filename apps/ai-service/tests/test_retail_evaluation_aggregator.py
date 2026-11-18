@@ -3,22 +3,30 @@
 from __future__ import annotations
 
 import math
+import copy
+import gc
+import json
+import weakref
 from datetime import date, timedelta
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from benchmarks.retail_backtest_engine import (
     HoldoutFoldResult,
     PartitionBoundaries,
     ProductBacktestResult,
 )
+from benchmarks.retail_acceptance_gates import evaluate_acceptance_gates
 from benchmarks.retail_evaluation_aggregator import (
     AggregateMetricBlock,
     LevelEvaluationSummary,
     MultiLevelEvaluationEngine,
     MultiLevelEvaluationReport,
     OperationalMetricBlock,
+    _REPORT_IDENTITY_REGISTRY,
+    _remove_report_identity,
     compute_aggregate_metric_block,
 )
 
@@ -38,6 +46,42 @@ def _make_dummy_backtest_result(
     selection_status: str = "selected",
 ) -> ProductBacktestResult:
     """Create a mock ProductBacktestResult for deterministic metric testing."""
+    total_obs = evaluated_obs + censored_obs
+    validation_start = date(2022, 7, 7)
+    validation_end = validation_start + timedelta(days=max(total_obs - 1, 0))
+
+    def split_total(total: float, count: int) -> list[float]:
+        if count <= 0:
+            return []
+        values = [total / count] * (count - 1)
+        values.append(total - math.fsum(values))
+        return values
+
+    actual_values = split_total(actual_demand, evaluated_obs)
+    prediction_values = split_total(pred_demand, evaluated_obs)
+
+    def prediction_details(pred_total: float) -> list[dict[str, Any]]:
+        values = split_total(pred_total, evaluated_obs)
+        details = [
+            {
+                "date": (validation_start + timedelta(days=i)).isoformat(),
+                "actual": actual_values[i],
+                "predictedQuantityFloat": values[i],
+                "is_censored": False,
+            }
+            for i in range(evaluated_obs)
+        ]
+        details.extend(
+            {
+                "date": (validation_start + timedelta(days=i)).isoformat(),
+                "actual": 0.0,
+                "predictedQuantityFloat": 0.0,
+                "is_censored": True,
+            }
+            for i in range(evaluated_obs, total_obs)
+        )
+        return details
+
     boundaries = PartitionBoundaries(
         total_start_date="2022-01-01",
         total_end_date="2022-08-31",
@@ -58,31 +102,23 @@ def _make_dummy_backtest_result(
             horizon_days=horizon_days,
             forecast_origin="2022-07-06",
             validation_start_date="2022-07-07",
-            validation_end_date="2022-07-13",
+            validation_end_date=validation_end.isoformat(),
             mae=mae,
             rmse=rmse,
             wape=wape,
             bias=round(pred_demand - actual_demand, 4),
-            total_horizon_observations=evaluated_obs + censored_obs,
+            total_horizon_observations=total_obs,
             evaluated_observations=evaluated_obs,
             censored_observations_count=censored_obs,
             censoring_percentage=round((censored_obs / (evaluated_obs + censored_obs)) * 100.0, 2)
             if (evaluated_obs + censored_obs) > 0
             else 0.0,
-            actual_demand_sum=actual_demand,
-            predicted_demand_sum=pred_demand,
+            actual_demand_sum=math.fsum(actual_values),
+            predicted_demand_sum=math.fsum(prediction_values),
             absolute_error_sum=mae * evaluated_obs,
             squared_error_sum=(rmse ** 2) * evaluated_obs,
             evaluation_status="evaluated",
-            predictions=[
-                {
-                    "date": (date(2022, 7, 7) + timedelta(days=i)).isoformat(),
-                    "actual": actual_demand / evaluated_obs,
-                    "predictedQuantityFloat": pred_demand / evaluated_obs,
-                    "is_censored": False,
-                }
-                for i in range(evaluated_obs)
-            ] if evaluated_obs else [],
+            predictions=prediction_details(pred_demand),
         )
         # Always provide moving_average baseline for comparisons
         holdout_results["moving_average"] = HoldoutFoldResult(
@@ -90,29 +126,21 @@ def _make_dummy_backtest_result(
             horizon_days=horizon_days,
             forecast_origin="2022-07-06",
             validation_start_date="2022-07-07",
-            validation_end_date="2022-07-13",
+            validation_end_date=validation_end.isoformat(),
             mae=mae * 1.5,
             rmse=rmse * 1.5,
             wape=wape * 1.5,
             bias=round((pred_demand * 1.1) - actual_demand, 4),
-            total_horizon_observations=evaluated_obs + censored_obs,
+            total_horizon_observations=total_obs,
             evaluated_observations=evaluated_obs,
             censored_observations_count=censored_obs,
             censoring_percentage=0.0,
-            actual_demand_sum=actual_demand,
-            predicted_demand_sum=pred_demand * 1.1,
+            actual_demand_sum=math.fsum(actual_values),
+            predicted_demand_sum=math.fsum(split_total(pred_demand * 1.1, evaluated_obs)),
             absolute_error_sum=(mae * 1.5) * evaluated_obs,
             squared_error_sum=((rmse * 1.5) ** 2) * evaluated_obs,
             evaluation_status="evaluated",
-            predictions=[
-                {
-                    "date": (date(2022, 7, 7) + timedelta(days=i)).isoformat(),
-                    "actual": actual_demand / evaluated_obs,
-                    "predictedQuantityFloat": (pred_demand * 1.1) / evaluated_obs,
-                    "is_censored": False,
-                }
-                for i in range(evaluated_obs)
-            ] if evaluated_obs else [],
+            predictions=prediction_details(pred_demand * 1.1),
         )
     else:
         holdout_results[selected_model] = HoldoutFoldResult(
@@ -120,7 +148,7 @@ def _make_dummy_backtest_result(
             horizon_days=horizon_days,
             forecast_origin="2022-07-06",
             validation_start_date="2022-07-07",
-            validation_end_date="2022-07-13",
+            validation_end_date=validation_end.isoformat(),
             total_horizon_observations=horizon_days,
             evaluated_observations=0,
             censored_observations_count=0,
@@ -138,6 +166,46 @@ def _make_dummy_backtest_result(
         fallback_model="moving_average",
         holdout_results=holdout_results,
     )
+
+
+@pytest.mark.parametrize("count_field", ["product_count", "evaluated_product_count"])
+@pytest.mark.parametrize("invalid_value", [True, 1.0, 1.5, "2"])
+def test_level_summary_count_fields_require_strict_integers(count_field, invalid_value):
+    values = {
+        "dimension_name": "category",
+        "dimension_value": "strict-counts",
+        "model_name": "candidate",
+        "product_count": 2,
+        "evaluated_product_count": 2,
+    }
+    values[count_field] = invalid_value
+    with pytest.raises(ValidationError):
+        LevelEvaluationSummary(**values)
+
+
+def test_level_summary_rejects_both_boolean_count_fields():
+    with pytest.raises(ValidationError):
+        LevelEvaluationSummary(
+            dimension_name="category",
+            dimension_value="boolean-counts",
+            model_name="candidate",
+            product_count=True,
+            evaluated_product_count=True,
+        )
+
+
+def test_level_summary_accepts_legitimate_integer_counts():
+    summary = LevelEvaluationSummary(
+        dimension_name="category",
+        dimension_value="valid-counts",
+        model_name="candidate",
+        product_count=3,
+        evaluated_product_count=2,
+    )
+    assert summary.product_count == 3
+    assert summary.evaluated_product_count == 2
+    assert type(summary.product_count) is int
+    assert type(summary.evaluated_product_count) is int
 
 
 # 1. Mathematical formula unit tests on compute_aggregate_metric_block
@@ -390,7 +458,381 @@ def test_baseline_comparison_excludes_different_actual_population():
     comparison = engine.evaluate_all_levels().comparison_vs_baseline[0]
     assert comparison["included_paired_products"] == 0
     assert comparison["excluded_paired_products"] == 1
-    assert comparison["exclusion_reasons"] == {"different_actual_demand_population": 1}
+    assert comparison["exclusion_reasons"] == {"different_actual_or_censoring_population": 1}
+
+
+def test_baseline_comparison_accepts_exact_matching_actual_population():
+    engine = MultiLevelEvaluationEngine()
+    engine.add_result(_make_dummy_backtest_result("P_EXACT_PAIR"))
+    comparison = engine.evaluate_all_levels().comparison_vs_baseline[0]
+    assert comparison["included_paired_products"] == 1
+    assert comparison["excluded_paired_products"] == 0
+
+
+@pytest.mark.parametrize("actual_demand,delta", [(100.0, 1e-5), (0.0001, 0.00005)])
+def test_baseline_comparison_rejects_exact_actual_mismatches(actual_demand, delta):
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result("P_ACTUAL_MISMATCH", actual_demand=actual_demand)
+    candidate = result.holdout_results["seasonal_naive"]
+    candidate.predictions[0]["actual"] += delta
+    candidate.actual_demand_sum += delta
+    engine.add_result(result)
+    comparison = engine.evaluate_all_levels().comparison_vs_baseline[0]
+    assert comparison["included_paired_products"] == 0
+    assert comparison["exclusion_reasons"] == {"different_actual_or_censoring_population": 1}
+
+
+def test_baseline_comparison_rejects_holdout_summary_total_mismatch():
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result("P_TOTAL_MISMATCH")
+    result.holdout_results["seasonal_naive"].actual_demand_sum += 1e-8
+    engine.add_result(result)
+    comparison = engine.evaluate_all_levels().comparison_vs_baseline[0]
+    assert comparison["included_paired_products"] == 0
+    assert comparison["exclusion_reasons"] == {"holdout_summary_actual_total_mismatch": 1}
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_reason"),
+    [
+        ("invalid_validation_date", "holdout_validation_dates_invalid"),
+        ("noncanonical_validation_date", "holdout_date_range_count_mismatch"),
+        ("invalid_detail_date", "holdout_detail_date_invalid"),
+        ("noncanonical_detail_date", "holdout_detail_date_invalid"),
+    ],
+)
+def test_malformed_dates_exclude_pair_from_gate5_evidence(mutation, expected_reason):
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result(f"P_DATE_{mutation}")
+    candidate = result.holdout_results["seasonal_naive"]
+    baseline = result.holdout_results["moving_average"]
+    if mutation == "invalid_validation_date":
+        candidate.validation_start_date = "2022-02-30"
+        baseline.validation_start_date = "2022-02-30"
+    elif mutation == "noncanonical_validation_date":
+        candidate.validation_start_date = baseline.validation_start_date = "20220707"
+        candidate.validation_end_date = baseline.validation_end_date = "20220713"
+    elif mutation == "invalid_detail_date":
+        candidate.predictions[0]["date"] = "2022-02-30"
+    else:
+        candidate.predictions[0]["date"] = "20220707"
+    engine.add_result(result)
+
+    report = engine.evaluate_all_levels()
+    comparison = report.comparison_vs_baseline[0]
+    assert comparison["included_paired_products"] == 0
+    assert comparison["exclusion_reasons"] == {expected_reason: 1}
+    gate5 = evaluate_acceptance_gates(
+        evaluation_report=report,
+        minimum_cohort_products=1,
+    ).gate_5_cohort_regression
+    assert gate5.status == "INSUFFICIENT_EVIDENCE"
+
+
+@pytest.mark.parametrize(
+    ("mutation", "expected_reason"),
+    [
+        ("missing_row", "holdout_detail_date_coverage_mismatch"),
+        ("duplicate_date", "holdout_detail_duplicate_date"),
+        ("incorrect_flag", "holdout_detail_evaluated_count_mismatch"),
+        ("summary_censored_count", "holdout_detail_evaluated_count_mismatch"),
+    ],
+)
+def test_baseline_comparison_rejects_inconsistent_censor_evidence(mutation, expected_reason):
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result(
+        "P_CENSOR_EVIDENCE", evaluated_obs=6, censored_obs=1
+    )
+    candidate = result.holdout_results["seasonal_naive"]
+    if mutation == "missing_row":
+        candidate.predictions.pop()
+    elif mutation == "duplicate_date":
+        candidate.predictions[-1]["date"] = candidate.predictions[0]["date"]
+    elif mutation == "incorrect_flag":
+        candidate.predictions[-1]["is_censored"] = False
+    else:
+        candidate.censored_observations_count = 0
+        candidate.evaluated_observations += 1
+    engine.add_result(result)
+    comparison = engine.evaluate_all_levels().comparison_vs_baseline[0]
+    assert comparison["included_paired_products"] == 0
+    assert comparison["exclusion_reasons"] == {expected_reason: 1}
+
+
+def test_baseline_comparison_rejects_date_level_censoring_mismatch():
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result(
+        "P_CENSOR_MISMATCH", actual_demand=0.0, pred_demand=0.0,
+        evaluated_obs=6, censored_obs=1,
+    )
+    baseline = result.holdout_results["moving_average"]
+    baseline.predictions[0]["is_censored"] = True
+    baseline.predictions[-1]["is_censored"] = False
+    engine.add_result(result)
+    comparison = engine.evaluate_all_levels().comparison_vs_baseline[0]
+    assert comparison["included_paired_products"] == 0
+    assert comparison["exclusion_reasons"] == {"different_actual_or_censoring_population": 1}
+
+
+def test_baseline_comparison_reports_unrounded_paired_cohort_wape():
+    engine = MultiLevelEvaluationEngine()
+    result = _make_dummy_backtest_result(
+        "P_COHORT", actual_demand=100.0, mae=1.23456, rmse=2.0, wape=1.23456
+    )
+    engine.add_result(result, category="grocery", demand_pattern="steady")
+    comparison = engine.evaluate_all_levels().comparison_vs_baseline[0]
+    cohorts = comparison["cohort_wape_comparisons"]
+    category = next(row for row in cohorts if row["dimension_name"] == "category")
+    pattern = next(row for row in cohorts if row["dimension_name"] == "demand_pattern")
+    horizon = next(row for row in cohorts if row["dimension_name"] == "horizon_days")
+
+    assert category["included_paired_products"] == 1
+    assert category["baseline_pooled_wape"] == pytest.approx(12.96288)
+    assert category["target_pooled_wape"] == pytest.approx(8.64192)
+    assert pattern["target_pooled_wape"] == category["target_pooled_wape"]
+    assert horizon["dimension_value"] == 7
+    assert category["exclusion_reasons"] == {}
+
+
+@pytest.mark.parametrize(
+    ("candidate_error", "expected_status", "expected_exact"),
+    [
+        (95.004, "FAIL", pytest.approx(4.996)),
+        (95.0, "PASS", pytest.approx(5.0)),
+        (94.999, "PASS", pytest.approx(5.001)),
+    ],
+)
+def test_gate_1_uses_unrounded_pooled_wape_improvement(
+    candidate_error, expected_status, expected_exact
+):
+    result = _make_dummy_backtest_result(
+        "P_PRECISION", actual_demand=1000.0, pred_demand=1095.004,
+        mae=candidate_error, rmse=2.0, wape=9.5004,
+    )
+    candidate = result.holdout_results["seasonal_naive"]
+    candidate.predicted_demand_sum = 1000.0 + candidate_error
+    candidate.absolute_error_sum = candidate_error
+    candidate.squared_error_sum = candidate_error ** 2
+    candidate.predictions[0]["predictedQuantityFloat"] = 1000.0 + candidate_error
+    baseline = result.holdout_results["moving_average"]
+    baseline.predicted_demand_sum = 1100.0
+    baseline.absolute_error_sum = 100.0
+    baseline.squared_error_sum = 10000.0
+    baseline.predictions[0]["predictedQuantityFloat"] = 1100.0
+
+    engine = MultiLevelEvaluationEngine()
+    engine.add_result(result)
+    report = engine.evaluate_all_levels()
+    comparison = report.comparison_vs_baseline[0]
+    assert comparison["wape_improvement_pct"] == 5.0
+    assert report._get_acceptance_precision_value("wape_improvement_pct") == expected_exact
+    assert "_acceptance_precision" not in report.model_dump()
+
+    gates = evaluate_acceptance_gates(evaluation_report=report)
+    assert gates.gate_1_pooled_wape_improvement.status == expected_status
+
+
+def test_precision_evidence_follows_report_lifecycle_without_staleness():
+    result = _make_dummy_backtest_result(
+        "P_COPY_PRECISION", actual_demand=1000.0, pred_demand=1090.0,
+        mae=90.0, rmse=2.0, wape=9.0,
+    )
+    engine = MultiLevelEvaluationEngine()
+    engine.add_result(result)
+    report = engine.evaluate_all_levels()
+    assert evaluate_acceptance_gates(evaluation_report=report).gate_1_pooled_wape_improvement.status == "PASS"
+
+    plain_copy = report.model_copy()
+    assert plain_copy._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert evaluate_acceptance_gates(evaluation_report=plain_copy).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+
+    deep_model_copy = report.model_copy(deep=True)
+    assert deep_model_copy._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert evaluate_acceptance_gates(evaluation_report=deep_model_copy).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+
+    stale_copy = report.model_copy(update={"comparison_vs_baseline": [{
+        "baseline_model": "moving_average", "baseline_pooled_wape": 10.0,
+        "target_pooled_wape": 9.5004, "wape_improvement_pct": 5.0,
+    }]})
+    assert stale_copy._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert evaluate_acceptance_gates(evaluation_report=stale_copy).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+
+    deep_updated_copy = report.model_copy(
+        deep=True,
+        update={"total_products_evaluated": report.total_products_evaluated + 1},
+    )
+    assert deep_updated_copy._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert evaluate_acceptance_gates(evaluation_report=deep_updated_copy).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+
+    report.comparison_vs_baseline[0]["wape_improvement_pct"] = 99.0
+    assert report._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert evaluate_acceptance_gates(evaluation_report=report).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+
+
+def test_precision_evidence_is_independent_for_copies_and_not_serialized():
+    result = _make_dummy_backtest_result(
+        "P_COPY_PRECISION", actual_demand=1000.0, pred_demand=1090.0,
+        mae=90.0, rmse=2.0, wape=9.0,
+    )
+    engine = MultiLevelEvaluationEngine()
+    engine.add_result(result)
+    report = engine.evaluate_all_levels()
+    shallow = copy.copy(report)
+    deep = copy.deepcopy(report)
+
+    assert shallow._acceptance_identity != report._acceptance_identity
+    assert deep._acceptance_identity != report._acceptance_identity
+    assert shallow._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert deep._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert evaluate_acceptance_gates(evaluation_report=shallow).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+    assert evaluate_acceptance_gates(evaluation_report=deep).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+
+    shallow._bind_acceptance_precision(
+        wape_improvement_pct=4.9,
+        overall_relative_bias_pct=0.0,
+        cohort_relative_bias_pct={},
+    )
+    assert evaluate_acceptance_gates(evaluation_report=shallow).gate_1_pooled_wape_improvement.status == "FAIL"
+    assert evaluate_acceptance_gates(evaluation_report=report).gate_1_pooled_wape_improvement.status == "PASS"
+    assert evaluate_acceptance_gates(evaluation_report=deep).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+
+    dumped = report.model_dump(mode="json")
+    assert "_acceptance_precision" not in dumped
+    assert "_acceptance_identity" not in dumped
+    rebuilt = MultiLevelEvaluationReport.model_validate(json.loads(json.dumps(dumped)))
+    assert evaluate_acceptance_gates(evaluation_report=rebuilt).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+
+
+def test_identical_display_values_keep_precision_evidence_report_local():
+    reports = []
+    for exact in (4.996, 5.004):
+        result = _make_dummy_backtest_result(
+            f"P_EXACT_{exact}", actual_demand=1000.0, pred_demand=1095.0,
+            mae=1.0, rmse=2.0, wape=9.5,
+        )
+        engine = MultiLevelEvaluationEngine()
+        engine.add_result(result)
+        report = engine.evaluate_all_levels()
+        report.comparison_vs_baseline[0]["wape_improvement_pct"] = 5.0
+        report._bind_acceptance_precision(
+            wape_improvement_pct=exact,
+            overall_relative_bias_pct=0.0,
+            cohort_relative_bias_pct={},
+        )
+        reports.append(report)
+
+    assert reports[0].comparison_vs_baseline == reports[1].comparison_vs_baseline
+    assert evaluate_acceptance_gates(evaluation_report=reports[0]).gate_1_pooled_wape_improvement.status == "FAIL"
+    assert evaluate_acceptance_gates(evaluation_report=reports[1]).gate_1_pooled_wape_improvement.status == "PASS"
+
+
+def test_precision_binding_cannot_be_transferred_to_identical_report_instance():
+    first = MultiLevelEvaluationReport()
+    first._bind_acceptance_precision(
+        wape_improvement_pct=5.1,
+        overall_relative_bias_pct=0.0,
+        cohort_relative_bias_pct={},
+    )
+    second = MultiLevelEvaluationReport()
+    assert first.model_dump(mode="json") == second.model_dump(mode="json")
+    assert first._acceptance_identity != second._acceptance_identity
+
+    # Reproduce a complete private-state transfer, including the identity token.
+    second._acceptance_precision = first._acceptance_precision
+    second._acceptance_precision_fingerprint = first._acceptance_precision_fingerprint
+    second._acceptance_identity = first._acceptance_identity
+    assert second._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert evaluate_acceptance_gates(evaluation_report=second).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+    assert evaluate_acceptance_gates(evaluation_report=first).gate_1_pooled_wape_improvement.status == "PASS"
+
+
+def test_report_identity_registry_tracks_unique_live_instances_and_weakrefs():
+    first = MultiLevelEvaluationReport()
+    second = MultiLevelEvaluationReport()
+    assert first._acceptance_identity != second._acceptance_identity
+    assert _REPORT_IDENTITY_REGISTRY[first._acceptance_identity]() is first
+    assert _REPORT_IDENTITY_REGISTRY[second._acceptance_identity]() is second
+
+    first._bind_acceptance_precision(
+        wape_improvement_pct=5.1,
+        overall_relative_bias_pct=0.0,
+        cohort_relative_bias_pct={},
+    )
+    assert evaluate_acceptance_gates(evaluation_report=first).gate_1_pooled_wape_improvement.status == "PASS"
+    identity = first._acceptance_identity
+    evidence = first._acceptance_precision
+    fingerprint = first._acceptance_precision_fingerprint
+    first_ref = weakref.ref(first)
+    del first
+    gc.collect()
+
+    assert first_ref() is None
+    assert identity not in _REPORT_IDENTITY_REGISTRY
+
+    # Simulate stale registry state plus an object-ID reuse scenario without relying
+    # on allocator behavior. The dead weakref must never authorize a new report.
+    second_identity = second._acceptance_identity
+    stale_reference = weakref.ref(second)
+    _REPORT_IDENTITY_REGISTRY[identity] = first_ref
+    second._acceptance_identity = identity
+    second._acceptance_precision = evidence
+    second._acceptance_precision_fingerprint = fingerprint
+    assert second._get_acceptance_precision_value("wape_improvement_pct") is None
+    assert evaluate_acceptance_gates(evaluation_report=second).gate_1_pooled_wape_improvement.status == "INSUFFICIENT_EVIDENCE"
+    assert identity not in _REPORT_IDENTITY_REGISTRY
+    assert stale_reference() is second
+    second._acceptance_identity = second_identity
+    second._acceptance_precision = None
+    second._acceptance_precision_fingerprint = None
+
+
+def test_registry_cleanup_does_not_remove_a_newer_entry():
+    class Owner:
+        pass
+
+    old_owner = Owner()
+    newer_owner = Owner()
+    old_reference = weakref.ref(old_owner)
+    newer_reference = weakref.ref(newer_owner)
+    identity = "controlled-cleanup-race-test"
+    _REPORT_IDENTITY_REGISTRY[identity] = newer_reference
+    try:
+        _remove_report_identity(identity, old_reference)
+        assert _REPORT_IDENTITY_REGISTRY[identity] is newer_reference
+    finally:
+        if _REPORT_IDENTITY_REGISTRY.get(identity) is newer_reference:
+            del _REPORT_IDENTITY_REGISTRY[identity]
+
+
+@pytest.mark.parametrize(
+    ("prediction_total", "expected_overall", "expected_cohort"),
+    [
+        (1050.04, "FAIL", "PASS"),
+        (1050.0, "PASS", "PASS"),
+        (1100.01, "FAIL", "FAIL"),
+    ],
+)
+def test_bias_gates_use_unrounded_aggregates(
+    prediction_total, expected_overall, expected_cohort
+):
+    result = _make_dummy_backtest_result(
+        "P_BIAS_PRECISION", actual_demand=1000.0, pred_demand=prediction_total,
+        mae=1.0, rmse=2.0, wape=1.0,
+    )
+    result.holdout_results["seasonal_naive"].predicted_demand_sum = prediction_total
+    result.holdout_results["moving_average"].predicted_demand_sum = prediction_total
+    engine = MultiLevelEvaluationEngine()
+    engine.add_result(result, category="grocery", demand_pattern="steady")
+    report = engine.evaluate_all_levels()
+
+    gates = evaluate_acceptance_gates(
+        evaluation_report=report,
+        proposed_max_overall_bias_pct=5.0,
+        proposed_max_cohort_bias_pct=10.0,
+        minimum_cohort_products=1,
+    )
+    assert gates.gate_3_overall_bias.status == expected_overall
+    assert gates.gate_4_cohort_bias.status == expected_cohort
 
 
 @pytest.mark.parametrize("duplicate_kind", ["identical", "horizon", "period"])

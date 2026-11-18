@@ -17,19 +17,19 @@ class StockoutAwareForecast(BaseModel):
     status: Literal["ready", "limited_history", "intermittent_demand", "insufficient_history"]
     baselineDailyRate: float = Field(
         ge=0.0,
-        description="Standard unadjusted daily sales rate (treating missing dates under policy).",
+        description="Daily demand rate when supported; otherwise zero is a compatibility placeholder and status/notes identify demand as unavailable. Positive-sales-date averages are not daily rates.",
     )
     stockoutAdjustedDailyRate: float = Field(
         ge=0.0,
-        description="Demand rate after censoring confirmed and suspected stockout periods.",
+        description="Calendar-day demand rate after eligible stockout treatment, when supported; otherwise zero is a compatibility placeholder and demand is unavailable.",
     )
     stockoutDaysCensored: int = Field(
         ge=0,
-        description="Number of stockout days excluded from the in-stock demand denominator.",
+        description="Number of calendar days in detected confirmed or suspected stockout periods; this does not establish an in-stock demand denominator.",
     )
     totalEstimatedUnmetDemand: float = Field(
         ge=0.0,
-        description="Estimated uncaptured demand during stockouts (kept separate from actual sales).",
+        description="Estimated uncaptured demand only when a defensible calendar-day rate exists; zero under insufficient_history is a compatibility placeholder, not zero unmet demand.",
     )
     forecastHorizonDays: int = Field(ge=1)
     predictions: list[DailyForecastPoint] = Field(default_factory=list)
@@ -50,11 +50,11 @@ class ReplenishmentRecommendation(BaseModel):
     )
     estimatedDailyDemand: float = Field(
         ge=0.0,
-        description="Stockout-aware estimated daily customer demand rate.",
+        description="Estimated calendar-day demand when supported; zero with urgency insufficient_data is a compatibility placeholder, not zero demand.",
     )
     forecastPeriodDemand: float = Field(
         ge=0.0,
-        description="Total projected demand over the replenishment planning horizon.",
+        description="Gross projected demand when a defensible calendar-day rate exists; zero under insufficient_data is a compatibility placeholder.",
     )
     planningHorizonDays: int = Field(ge=1, description="Planning window in days (e.g. 7 or 14).")
     leadTimeDays: int = Field(ge=0, description="Assumed or configured supplier lead time in days.")
@@ -68,7 +68,7 @@ class ReplenishmentRecommendation(BaseModel):
     )
     safetyStock: int = Field(
         ge=0,
-        description="Calculated safety buffer units for lead time and demand variability.",
+        description="Ceiling of supported daily demand rate multiplied by configured safety-stock days; zero under insufficient_data is a placeholder. This is not a statistically derived variability buffer.",
     )
     reason: str = Field(description="Human-readable explanation of the replenishment calculation.")
     stockoutAdjustmentNote: str | None = Field(

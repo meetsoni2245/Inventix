@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+import numbers
+from dataclasses import dataclass, field, replace
 from typing import Literal, Mapping, Sequence
 
 from app.services.forecasting.evaluation import (
@@ -171,64 +172,127 @@ def _aggregate_over_folds(
     historical mean/per-fold-WAPE approximation.
     """
 
-    mae_vals = [
-        f.mae
-        for f in folds
-        if f.mae is not None and f.mae >= 0 and math.isfinite(f.mae)
-    ]
-    rmse_vals = [
-        f.rmse
-        for f in folds
-        if f.rmse is not None and f.rmse >= 0 and math.isfinite(f.rmse)
-    ]
-    has_exact_errors = all(f.absoluteErrorSum is not None and f.squaredErrorSum is not None for f in folds)
-    total_abs_error = 0.0
-    total_actual = 0.0
+    if not folds:
+        return (None, None, None, 0)
+
+    values = [_validated_fold_values(fold) for fold in folds]
+    has_exact_errors = all(value[5] is not None and value[6] is not None for value in values)
+    if not has_exact_errors and any(value[5] is not None or value[6] is not None for value in values):
+        raise ValueError("Exact error evidence must be present for every fold or omitted for every fold")
+
+    observations = sum(value[3] for value in values)
+    if observations <= 0:
+        raise ValueError("Aggregated observation count must be positive")
+    mae_vals = [value[0] for value in values]
+    rmse_vals = [value[1] for value in values]
+
     if has_exact_errors:
-        total_abs_error = sum(
-            f.absoluteErrorSum for f in folds
-            if f.absoluteErrorSum is not None and math.isfinite(f.absoluteErrorSum) and f.absoluteErrorSum >= 0
+        absolute_error = _finite_sum([value[5] for value in values], "Absolute-error total")
+        squared_error = _finite_sum([value[6] for value in values], "Squared-error total")
+        total_actual = _finite_sum([value[4] for value in values], "Actual-demand total")
+        mae = _finite_metric(absolute_error / _finite_denominator(observations), "Aggregate MAE", 4)
+        rmse = _finite_metric(
+            math.sqrt(squared_error / _finite_denominator(observations)), "Aggregate RMSE", 4
         )
-        total_actual = sum(
-            f.actualDemandSum for f in folds
-            if math.isfinite(f.actualDemandSum) and f.actualDemandSum >= 0
+        wape_agg = (
+            _finite_metric((absolute_error / total_actual) * 100.0, "Aggregate WAPE", 2)
+            if total_actual > 0 else None
         )
-    else:
-        # Compatibility for callers/tests constructing pre-diagnostic fold records.
-        for f in folds:
-            if (
-                f.wape is not None
-                and f.wape >= 0
-                and math.isfinite(f.wape)
-                and f.actualDemandSum is not None
-                and f.actualDemandSum > 0
-            ):
-                total_abs_error += (f.wape / 100.0) * f.actualDemandSum
-                total_actual += f.actualDemandSum
-    if total_actual > 0:
-        wape_agg = round((total_abs_error / total_actual) * 100.0, 2)
-    else:
-        wape_agg = None
+        return (mae, rmse, wape_agg, observations)
 
-    observations = sum(
-        f.evaluatedObservations for f in folds if f.evaluatedObservations >= 0
+    # Compatibility for legacy folds that omit exact-error diagnostics entirely.
+    total_actual = _finite_sum(
+        [value[4] for value in values if value[2] is not None and value[4] > 0],
+        "Legacy WAPE actual-demand total",
     )
-
-    def _mean(vals: Sequence[float]) -> float | None:
-        return round(sum(vals) / len(vals), 4) if vals else None
-
-    if has_exact_errors and observations > 0:
-        absolute_error = total_abs_error
-        squared_error = sum(
-            f.squaredErrorSum for f in folds
-            if f.squaredErrorSum is not None and math.isfinite(f.squaredErrorSum) and f.squaredErrorSum >= 0
-        )
-        mae = round(absolute_error / observations, 4)
-        rmse = round(math.sqrt(squared_error / observations), 4)
-    else:
-        mae = _mean(mae_vals)
-        rmse = _mean(rmse_vals)
+    total_abs_error = _finite_sum(
+        [(value[2] / 100.0) * value[4] for value in values if value[2] is not None and value[4] > 0],
+        "Legacy WAPE absolute-error total",
+    )
+    wape_agg = (
+        _finite_metric((total_abs_error / total_actual) * 100.0, "Aggregate WAPE", 2)
+        if total_actual > 0 else None
+    )
+    mae = _finite_metric(math.fsum(mae_vals) / len(mae_vals), "Aggregate MAE", 4)
+    rmse = _finite_metric(math.fsum(rmse_vals) / len(rmse_vals), "Aggregate RMSE", 4)
     return (mae, rmse, wape_agg, observations)
+
+
+def _finite_nonnegative(value: object, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
+        raise ValueError(f"{label} must be a non-negative real number")
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise ValueError(f"{label} must be a finite real number") from None
+    if not math.isfinite(number) or number < 0:
+        raise ValueError(f"{label} must be finite and non-negative")
+    return number
+
+
+def _finite_denominator(value: int) -> float:
+    try:
+        denominator = float(value)
+    except OverflowError:
+        raise ValueError("Observation denominator is not representable") from None
+    if not math.isfinite(denominator) or denominator <= 0:
+        raise ValueError("Observation denominator must be finite and positive")
+    return denominator
+
+
+def _finite_sum(values: Sequence[float], label: str) -> float:
+    try:
+        total = math.fsum(values)
+    except (OverflowError, ValueError):
+        raise ValueError(f"{label} is not representable as a finite value") from None
+    if not math.isfinite(total):
+        raise ValueError(f"{label} is not representable as a finite value")
+    return total
+
+
+def _finite_metric(value: float, label: str, digits: int) -> float:
+    if not math.isfinite(value):
+        raise ValueError(f"{label} is not representable as a finite value")
+    rounded = round(value, digits)
+    if not math.isfinite(rounded):
+        raise ValueError(f"{label} is not representable as a finite value")
+    return float(rounded)
+
+
+def _validated_fold_values(
+    fold: FoldEvaluationMetrics,
+) -> tuple[float, float, float | None, int, float, float | None, float | None, float]:
+    mae = _finite_nonnegative(fold.mae, "Fold MAE")
+    rmse = _finite_nonnegative(fold.rmse, "Fold RMSE")
+    wape = None if fold.wape is None else _finite_nonnegative(fold.wape, "Fold WAPE")
+    count = fold.evaluatedObservations
+    if isinstance(count, bool) or not isinstance(count, numbers.Integral) or count <= 0:
+        raise ValueError("Fold observation count must be a positive integer")
+    count = int(count)
+    _finite_denominator(count)
+    actual = _finite_nonnegative(fold.actualDemandSum, "Fold actual-demand sum")
+    predicted = _finite_nonnegative(fold.predictedDemandSum, "Fold predicted-demand sum")
+    if wape is not None and actual <= 0:
+        raise ValueError("Fold WAPE requires positive actual demand")
+    absolute = None if fold.absoluteErrorSum is None else _finite_nonnegative(
+        fold.absoluteErrorSum, "Fold absolute-error sum"
+    )
+    squared = None if fold.squaredErrorSum is None else _finite_nonnegative(
+        fold.squaredErrorSum, "Fold squared-error sum"
+    )
+    if (absolute is None) != (squared is None):
+        raise ValueError("Fold exact error evidence is incomplete")
+    if absolute is not None and squared is not None:
+        denominator = _finite_denominator(count)
+        if _finite_metric(absolute / denominator, "Fold exact MAE", 4) != round(mae, 4):
+            raise ValueError("Fold MAE conflicts with exact absolute-error evidence")
+        if _finite_metric(math.sqrt(squared / denominator), "Fold exact RMSE", 4) != round(rmse, 4):
+            raise ValueError("Fold RMSE conflicts with exact squared-error evidence")
+        if actual > 0:
+            exact_wape = _finite_metric((absolute / actual) * 100.0, "Fold exact WAPE", 2)
+            if wape is None or round(wape, 2) != exact_wape:
+                raise ValueError("Fold WAPE conflicts with exact absolute-error evidence")
+    return mae, rmse, wape, count, actual, absolute, squared, predicted
 
 # ---------------------------------------------------------------------------
 # Core selection routine
@@ -247,9 +311,8 @@ def select_champion(
        ``min_successful_folds`` successful folds.
     2. **Comparable folds** – only validation windows that appear for *all*
        eligible candidates (matching both start and end dates) are considered.
-    3. **Metric validation** – individual fold metrics that are NaN, infinite,
-       or negative are ignored.  If no valid metric remains for a candidate, the
-       candidate is treated as having ``None`` for that aggregate.
+    3. **Metric validation** – malformed, non-finite, negative, incomplete, or
+       internally inconsistent fold evidence makes the entire candidate ineligible.
     4. **Ranking policy** –
        * If **all** eligible candidates have a valid aggregated WAPE, ranking is
          by WAPE → RMSE → alphabetical name.
@@ -262,6 +325,13 @@ def select_champion(
        are valid.
     """
 
+    if (
+        isinstance(min_successful_folds, bool)
+        or not isinstance(min_successful_folds, numbers.Integral)
+        or min_successful_folds <= 0
+    ):
+        raise ValueError("min_successful_folds must be a positive integer")
+    min_successful_folds = int(min_successful_folds)
 
     # ---------------------------------------------------------------------
     # 1. Determine eligibility and validate folds
@@ -271,8 +341,15 @@ def select_champion(
     # Mapping from candidate to its list of validated, unique folds
     _valid_folds_by_candidate: dict[str, list[FoldEvaluationMetrics]] = {}
     for cm in evaluation.models.values():
-        # Basic status and fold count check
-        if cm.status != "evaluated" or cm.foldCount < min_successful_folds:
+        # Candidate-level fold declarations must reconcile with the supplied evidence.
+        if (
+            cm.status != "evaluated"
+            or isinstance(cm.foldCount, bool)
+            or not isinstance(cm.foldCount, numbers.Integral)
+            or cm.foldCount < min_successful_folds
+            or not isinstance(cm.folds, Sequence)
+            or cm.foldCount != len(cm.folds)
+        ):
             ineligible.append(cm)
             continue
         # Validate each fold record
@@ -280,41 +357,39 @@ def select_champion(
         valid_folds: list[FoldEvaluationMetrics] = []
         invalid_candidate = False
         for f in cm.folds:
+            if not isinstance(f, FoldEvaluationMetrics):
+                invalid_candidate = True
+                break
             # Detect duplicate validation windows within the same candidate
             window = (f.validationStartDate, f.validationEndDate)
             if window in seen_windows:
                 invalid_candidate = True
                 break
             seen_windows.add(window)
-            # Observation count must be positive integer
-            if f.evaluatedObservations is None or f.evaluatedObservations <= 0:
+            try:
+                normalized = _validated_fold_values(f)
+            except ValueError:
                 invalid_candidate = True
                 break
-            # MAE and RMSE must be present
-            if f.mae is None or f.rmse is None:
-                invalid_candidate = True
-                break
-            # MAE validation
-            if f.mae is not None and (f.mae < 0 or not math.isfinite(f.mae)):
-                invalid_candidate = True
-                break
-            # RMSE validation
-            if f.rmse is not None and (f.rmse < 0 or not math.isfinite(f.rmse)):
-                invalid_candidate = True
-                break
-            # WAPE validation – allow None for zero actual demand
-            if f.wape is not None:
-                if f.wape < 0 or not math.isfinite(f.wape):
-                    invalid_candidate = True
-                    break
-                # Must have a positive actual demand sum to be meaningful
-                if f.actualDemandSum is None or f.actualDemandSum <= 0:
-                    invalid_candidate = True
-                    break
-            # If WAPE is None, actualDemandSum may be zero or None – that's permissible
-            valid_folds.append(f)
+            valid_folds.append(replace(
+                f,
+                mae=normalized[0],
+                rmse=normalized[1],
+                wape=normalized[2],
+                evaluatedObservations=normalized[3],
+                actualDemandSum=normalized[4],
+                absoluteErrorSum=normalized[5],
+                squaredErrorSum=normalized[6],
+                predictedDemandSum=normalized[7],
+            ))
         # Candidate must have at least the required number of **valid** folds
         if invalid_candidate or len(valid_folds) < min_successful_folds:
+            ineligible.append(cm)
+            continue
+        # Reject evidence whose required aggregate cannot be represented.
+        try:
+            _aggregate_over_folds(valid_folds)
+        except ValueError:
             ineligible.append(cm)
             continue
         # Record the validated folds for later aggregation
