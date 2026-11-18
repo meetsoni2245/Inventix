@@ -3,6 +3,8 @@
 import math
 import logging
 import time
+from datetime import date, timedelta
+from dataclasses import replace
 
 from fastapi import APIRouter, HTTPException
 
@@ -12,8 +14,11 @@ from app.schemas.forecasting import (
     DailyForecastPoint,
     DemandForecastResponse,
     ForecastRequest,
+    ObservationEvidence,
 )
 from app.services.dataset_preparation import prepare_demand_dataset
+from app.services.dataset_preparation.retail_profiling import RetailDataProfile, profile_retail_sales
+from app.services.sales_processing import process_sales_records
 from app.services.forecasting import forecast_demand
 from app.services.forecasting.advanced_service import AdvancedForecastResult, forecast_product_advanced
 
@@ -34,6 +39,158 @@ def _emit_forecast_event(event_name: str, **fields) -> None:
     except Exception:
         # An observability handler failure must not affect forecast availability.
         pass
+
+
+def _apply_observation_evidence(
+    dataset: PreparedDemandDataset,
+    evidence: list[ObservationEvidence] | None,
+    sales_profile: RetailDataProfile | None = None,
+) -> PreparedDemandDataset:
+    """Keep only proven complete, available, uncensored days in model inputs.
+
+    Recorded sales rows alone are not completeness evidence. A zero-sales day is
+    materialized only when an explicit evidence row certifies complete capture,
+    availability, and no demand censoring.
+    """
+    evidence_by_key: dict[tuple[str, str], ObservationEvidence] = {}
+    product_ids = {series.productId for series in dataset.products}
+    for item in evidence or []:
+        key = (item.productId, item.businessDate)
+        if key in evidence_by_key:
+            raise HTTPException(status_code=422, detail="Duplicate observationEvidence product/date pair.")
+        if item.productId not in product_ids:
+            raise HTTPException(status_code=422, detail="observationEvidence references an unknown product.")
+        evidence_by_key[key] = item
+
+    qualified_products = []
+    excluded_unqualified_days = 0
+    zero_evidence_excluded_for_raw_sales = 0
+    evidence_excluded_for_unqualifiable_sales = 0
+    for series in dataset.products:
+        observed_by_date = {row.date: row for row in series.observations}
+        qualified_by_date = {}
+        for day, row in observed_by_date.items():
+            item = evidence_by_key.get((series.productId, day))
+            if item is None:
+                excluded_unqualified_days += 1
+                continue
+            if (
+                sales_profile is not None
+                and sales_profile.has_unqualifiable_sales_for_date(series.productId, day)
+            ):
+                excluded_unqualified_days += 1
+                evidence_excluded_for_unqualifiable_sales += 1
+                if (
+                    item.unitsSold == 0
+                    and sales_profile.has_raw_sales_for_date(series.productId, day)
+                ):
+                    zero_evidence_excluded_for_raw_sales += 1
+                continue
+            if item.unitsSold != row.observedQuantity:
+                raise HTTPException(
+                    status_code=422,
+                    detail="observationEvidence unitsSold must match aggregated sales for recorded dates.",
+                )
+            if (
+                item.completeness == "complete"
+                and item.availability == "available"
+                and item.demandCensoring == "none"
+            ):
+                qualified_by_date[day] = row
+            else:
+                excluded_unqualified_days += 1
+
+        for (product_id, day), item in evidence_by_key.items():
+            if product_id != series.productId:
+                continue
+            if day in observed_by_date:
+                continue
+            if (
+                item.unitsSold == 0
+                and sales_profile is not None
+                and sales_profile.has_unqualifiable_sales_for_date(series.productId, day)
+            ):
+                excluded_unqualified_days += 1
+                evidence_excluded_for_unqualifiable_sales += 1
+                if sales_profile.has_raw_sales_for_date(series.productId, day):
+                    zero_evidence_excluded_for_raw_sales += 1
+                continue
+            if (
+                item.unitsSold == 0
+                and sales_profile is not None
+                and sales_profile.has_raw_sales_for_date(series.productId, day)
+            ):
+                excluded_unqualified_days += 1
+                zero_evidence_excluded_for_raw_sales += 1
+                continue
+            if item.unitsSold != 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Positive observationEvidence unitsSold requires matching sales records.",
+                )
+            if (
+                item.completeness == "complete"
+                and item.availability == "available"
+                and item.demandCensoring == "none"
+            ):
+                from app.schemas.dataset import DemandObservation
+                qualified_by_date[day] = DemandObservation(
+                    date=day, observedQuantity=0, saleCount=0
+                )
+            else:
+                excluded_unqualified_days += 1
+
+        qualified_rows = [qualified_by_date[day] for day in sorted(qualified_by_date)]
+        first_date = series.firstObservedDate
+        last_date = series.lastObservedDate
+        if qualified_rows:
+            first_date = qualified_rows[0].date
+            last_date = qualified_rows[-1].date
+            start = date.fromisoformat(first_date)
+            end = date.fromisoformat(last_date)
+            qualified_dates = {row.date for row in qualified_rows}
+            calendar = []
+            cursor = start
+            while cursor <= end:
+                calendar.append(cursor.isoformat())
+                cursor += timedelta(days=1)
+            missing_dates = [day for day in calendar if day not in qualified_dates]
+        else:
+            missing_dates = list(series.missingDates)
+            # Keep the original history bounds for auditability, but no unqualified
+            # observations are passed to forecasting/evaluation.
+        qualified_products.append(series.model_copy(update={
+            "firstObservedDate": first_date,
+            "lastObservedDate": last_date,
+            "observations": qualified_rows,
+            "observationCount": len(qualified_rows),
+            "totalObservedQuantity": sum(row.observedQuantity for row in qualified_rows),
+            "missingDates": missing_dates,
+        }))
+
+    notes = list(dataset.notes)
+    notes.append(
+        "Task 11B: only days with explicit complete-feed, available-inventory, and uncensored-demand evidence are eligible for forecasting; recorded sales rows alone do not establish completeness. Missing or unsupported days remain unknown and are not zero-imputed."
+    )
+    if excluded_unqualified_days:
+        notes.append(
+            f"Task 11B: excluded {excluded_unqualified_days} recorded or evidenced product-days "
+            "from model inputs because completeness, availability, or demand-censoring "
+            "evidence was absent or did not satisfy the qualification rules."
+        )
+    if zero_evidence_excluded_for_raw_sales:
+        notes.append(
+            "Task 11C: excluded zero-demand evidence for "
+            f"{zero_evidence_excluded_for_raw_sales} product-days because raw sale rows "
+            "were present or could not be mapped safely."
+        )
+    if evidence_excluded_for_unqualifiable_sales:
+        notes.append(
+            "Task 11C: excluded observation evidence for "
+            f"{evidence_excluded_for_unqualifiable_sales} product-days because raw sale "
+            "rows were invalid, identity-ambiguous, or had repeated sale-item IDs."
+        )
+    return dataset.model_copy(update={"products": qualified_products, "notes": notes})
 
 
 @router.post("", response_model=DemandForecastResponse)
@@ -58,11 +215,35 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
             detail=f"Forecast request exceeds the maximum of {MAX_SALES_RECORDS} sales records.",
         )
 
-    dataset: PreparedDemandDataset = (
-        payload.dataset
-        if payload.dataset is not None
-        else prepare_demand_dataset(payload.sales)
+    if payload.dataset is None:
+        profile = profile_retail_sales(
+            payload.sales,
+            payload.stockEvents,
+            payload.observationEvidence,
+        )
+        processor_result = process_sales_records(profile.sales_for_preparation)
+        dataset = prepare_demand_dataset(processor_result)
+        profile = replace(profile, report=profile.report.model_copy(update={
+            "rows_retained_after_processor_deduplication": processor_result.valid_count,
+            "processor_duplicate_rows_count": processor_result.duplicate_count,
+        }))
+    else:
+        profile = profile_retail_sales([], payload.stockEvents, payload.observationEvidence)
+        dataset = payload.dataset
+    prepared_sale_count = sum(
+        row.saleCount for series in dataset.products for row in series.observations
     )
+    dataset = _apply_observation_evidence(dataset, payload.observationEvidence, profile)
+    profile = replace(profile, report=profile.report.model_copy(update={
+        "prepared_sale_count": prepared_sale_count,
+        "forecast_qualified_sale_count": sum(
+            row.saleCount for series in dataset.products for row in series.observations
+        ),
+    }))
+    _emit_forecast_event("forecast.data_qualification", **profile.report.model_dump())
+    # Explicit legacy impute_zero requests are accepted for request compatibility,
+    # but the production endpoint never uses them without trusted daily evidence.
+    effective_missing_date_policy = "exclude"
     product_count = len(dataset.products)
     history_days_total = sum(series.historySpanDays for series in dataset.products)
     if product_count > MAX_FORECAST_PRODUCTS:
@@ -104,7 +285,7 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
         data=dataset,
         forecast_horizon_days=payload.forecastHorizonDays,
         window_days=payload.windowDays,
-        missing_date_policy=payload.missingDatePolicy,
+        missing_date_policy=effective_missing_date_policy,
         run_evaluation=payload.runEvaluation,
         eval_horizon_days=payload.evalHorizonDays,
     )
@@ -117,12 +298,14 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
         warnings: list[str] = []
         result: AdvancedForecastResult | None = None
         try:
+            if series.observationCount == 0:
+                raise ValueError("No qualified observations are available for advanced forecasting.")
             result = forecast_product_advanced(
                 series,
                 horizon=payload.forecastHorizonDays,
                 eval_horizon_days=payload.evalHorizonDays,
                 window_days=payload.windowDays,
-                missing_date_policy=payload.missingDatePolicy,
+                missing_date_policy=effective_missing_date_policy,
             )
             warnings.extend(result.notes or [])
         except Exception:
@@ -222,7 +405,11 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
             )
         )
 
-    final_response = response.model_copy(update={"forecasts": advanced_forecasts})
+    final_response = response.model_copy(update={
+        "forecasts": advanced_forecasts,
+        "notes": [*response.notes, *dataset.notes],
+        "missingDatePolicy": effective_missing_date_policy,
+    })
     model_counts: dict[str, int] = {}
     status_counts: dict[str, int] = {}
     for forecast in final_response.forecasts:

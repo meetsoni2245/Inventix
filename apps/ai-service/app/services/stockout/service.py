@@ -14,7 +14,6 @@ Implements Task 4: Stockout Detection & Awareness.
 
 from __future__ import annotations
 
-import math
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
@@ -143,12 +142,20 @@ def analyze_product_stockouts(
 
     # If no sales history exists
     if series is None or series.observationCount == 0 or not series.firstObservedDate:
-        # Check if we have an inventory snapshot of 0 with a valid asOfDate
-        zero_snapshots = [s for s in snapshots if s.quantity <= 0]
+        # Reconcile point observations by date. Repeated identical balances are
+        # one observation; conflicting balances cannot establish availability.
+        snapshots_by_date = _unique_snapshots_by_date(snapshots)
         periods: list[StockoutPeriod] = []
-        for s in zero_snapshots:
-            snap_date = _utc_date_str(s.asOfDate)
-            if snap_date:
+        for snap_date, dated_snapshots in sorted(snapshots_by_date.items()):
+            if len(dated_snapshots) > 1:
+                periods.append(_make_daily_period(
+                    snap_date, "unknown", 0.25,
+                    ["Conflicting inventory snapshots exist for this date; availability is unknown."],
+                ))
+                continue
+            snapshot = dated_snapshots[0]
+            available = snapshot.quantity - snapshot.reservedQuantity
+            if available <= 0:
                 periods.append(
                     StockoutPeriod(
                         startDate=snap_date,
@@ -156,21 +163,28 @@ def analyze_product_stockouts(
                         durationDays=1,
                         classification="confirmed_stockout",
                         confidence=0.95,
-                        evidence=[f"Inventory snapshot explicitly reported 0 quantity on {snap_date}."],
+                        evidence=[f"Inventory snapshot on {snap_date} reported 0 available units."],
                         estimatedUnmetDemand=None,
                     )
                 )
             else:
-                limitations.append(
-                    f"Current inventory snapshot shows {s.quantity} units on hand, but lacks a historical "
-                    "asOfDate timestamp; historical stockout periods cannot be asserted."
-                )
+                periods.append(_make_daily_period(
+                    snap_date, "unlikely_stockout", 0.85,
+                    [f"Inventory snapshot on {snap_date} reported {available} available units."],
+                ))
+        if len(periods) < len(snapshots):
+            limitations.append(
+                "Snapshots without a valid date or additional same-date snapshots were not counted as separate dates."
+            )
+        limitations.append(
+            "No historical sales observations establish a calendar-day demand rate; unmet-demand estimates are unavailable."
+        )
         limitations.append("No historical sales records available to evaluate sales gaps or estimate unmet demand.")
         return ProductStockoutAnalysis(
             productId=product_id,
             analyzedSpanDays=len(periods),
             totalSalesGapDays=0,
-            confirmedStockoutDays=len(periods) if periods and periods[0].classification == "confirmed_stockout" else 0,
+            confirmedStockoutDays=sum(p.classification == "confirmed_stockout" for p in periods),
             suspectedStockoutDays=0,
             totalEstimatedUnmetDemand=0.0,
             periods=periods,
@@ -185,11 +199,7 @@ def analyze_product_stockouts(
             events_by_date[evt_date].append(evt)
 
     # Map snapshots by UTC calendar date
-    snapshots_by_date = {}
-    for snap in snapshots:
-        snap_date = _utc_date_str(snap.asOfDate)
-        if snap_date:
-            snapshots_by_date[snap_date] = snap
+    snapshots_by_date = _unique_snapshots_by_date(snapshots)
 
     # Identify contiguous sales gap intervals from Task 2 missingDates
     gap_intervals = _group_contiguous_dates(series.missingDates)
@@ -199,43 +209,71 @@ def analyze_product_stockouts(
     suspected_days = 0
     total_unmet = 0.0
 
-    # Build observation quantity lookup
-    obs_by_date = {obs.date: obs.observedQuantity for obs in series.observations}
-
     for start_str, end_str, gap_days in gap_intervals:
-        # 1. Calculate baseline daily rate prior to this gap
-        baseline_rate = _calculate_prior_velocity(
-            obs_by_date=obs_by_date,
-            gap_start=start_str,
-            window_days=baseline_window_days,
-            first_observed_date=series.firstObservedDate,
-        )
+        # Point-in-time snapshots are scoped to their own dates. Preserve
+        # the legacy event-based period grouping when no snapshot intersects.
+        gap_days_list = _date_strings_in_range(start_str, end_str)
+        has_gap_snapshot = any(snapshots_by_date.get(day) for day in gap_days_list)
+        gap_periods: list[StockoutPeriod] = []
+        if not has_gap_snapshot:
+            gap_periods.append(_classify_gap_period(
+                start_str=start_str,
+                end_str=end_str,
+                gap_days=gap_days,
+                events_by_date=events_by_date,
+            ))
+        else:
+            # A point snapshot supports only its own date. The other dates in
+            # the same gap remain unknown; event fragments cannot extend it.
+            gap_start_ts = pd.Timestamp(start_str)
+            for offset in range(gap_days):
+                day = (gap_start_ts + pd.Timedelta(days=offset)).strftime("%Y-%m-%d")
+                date_snapshots = snapshots_by_date.get(day, [])
+                if date_snapshots:
+                    if len(date_snapshots) == 1:
+                        snapshot = date_snapshots[0]
+                        available = snapshot.quantity - snapshot.reservedQuantity
+                        classification = "confirmed_stockout" if available <= 0 else "unlikely_stockout"
+                        description = (
+                            f"Inventory snapshot on {day} reported 0 available units "
+                            f"(on-hand: {snapshot.quantity}, reserved: {snapshot.reservedQuantity})."
+                            if available <= 0
+                            else f"Inventory snapshot on {day} reported {available} available units."
+                        )
+                        period = _make_daily_period(day, classification, 0.95 if available <= 0 else 0.85, [description])
+                    else:
+                        period = _make_daily_period(
+                            day, "unknown", 0.25,
+                            ["Conflicting inventory snapshots exist for this date; availability is unknown."],
+                        )
+                else:
+                    period = _make_daily_period(
+                        day, "unknown", 0.25,
+                        ["A point-in-time inventory snapshot on another date does not establish availability for this date."],
+                    )
+                gap_periods.append(period)
 
-        # 2. Evaluate Evidence for this gap
-        period = _classify_gap_period(
-            start_str=start_str,
-            end_str=end_str,
-            gap_days=gap_days,
-            baseline_rate=baseline_rate,
-            events_by_date=events_by_date,
-            snapshots_by_date=snapshots_by_date,
-        )
-        periods.append(period)
-
-        if period.classification == "confirmed_stockout":
-            confirmed_days += period.durationDays
-            if period.estimatedUnmetDemand:
-                total_unmet += period.estimatedUnmetDemand
-        elif period.classification == "suspected_stockout":
-            suspected_days += period.durationDays
-            if period.estimatedUnmetDemand:
-                total_unmet += period.estimatedUnmetDemand
+        for period in gap_periods:
+            periods.append(period)
+            if period.classification == "confirmed_stockout":
+                confirmed_days += period.durationDays
+                if period.estimatedUnmetDemand:
+                    total_unmet += period.estimatedUnmetDemand
+            elif period.classification == "suspected_stockout":
+                suspected_days += period.durationDays
+                if period.estimatedUnmetDemand:
+                    total_unmet += period.estimatedUnmetDemand
 
     # Add product-level limitation disclosures
     if len(events) == 0:
         limitations.append("No stock movement events provided; gaps evaluated without replenishment context.")
     if len(snapshots) == 0:
         limitations.append("No on-hand inventory snapshots provided; periods cannot be confirmed via direct balance verification.")
+    if gap_intervals:
+        limitations.append(
+            "Calendar-day demand rates cannot be established without explicit completeness evidence; "
+            "period unmet-demand estimates are unavailable and the aggregate zero is a compatibility placeholder."
+        )
 
     return ProductStockoutAnalysis(
         productId=product_id,
@@ -253,9 +291,7 @@ def _classify_gap_period(
     start_str: str,
     end_str: str,
     gap_days: int,
-    baseline_rate: float,
     events_by_date: dict[str, list[StockEventInput]],
-    snapshots_by_date: dict[str, InventorySnapshotInput],
 ) -> StockoutPeriod:
     """Classify a single contiguous zero-sales gap using available physical evidence."""
     evidence: list[str] = []
@@ -265,44 +301,15 @@ def _classify_gap_period(
     gap_start_ts = pd.Timestamp(start_str)
     gap_end_ts = pd.Timestamp(end_str)
 
-    # 1. Check for Confirmatory Proof (Inventory Snapshot == 0 during or at start of gap)
-    confirmed_snapshot = False
-    for snap_date, snap in snapshots_by_date.items():
-        snap_ts = pd.Timestamp(snap_date)
-        if gap_start_ts <= snap_ts <= gap_end_ts:
-            available = snap.quantity - snap.reservedQuantity
-            if available <= 0:
-                classification = "confirmed_stockout"
-                confidence = 0.95
-                evidence.append(
-                    f"Inventory snapshot on {snap_date} verified 0 available units "
-                    f"(on-hand: {snap.quantity}, reserved: {snap.reservedQuantity})."
-                )
-                confirmed_snapshot = True
-                break
-            elif available > 0:
-                # Stock was demonstrably on the shelf!
-                classification = "unlikely_stockout"
-                confidence = 0.85
-                evidence.append(
-                    f"Inventory snapshot on {snap_date} verified {available} available units in stock; "
-                    "lack of sales represents genuine zero customer demand."
-                )
-                break
-
-    # 2. Check for Explicit Stock Event Reasons during the gap
-    if not confirmed_snapshot and classification != "unlikely_stockout":
-        for offset in range((gap_end_ts - gap_start_ts).days + 1):
-            cur_date = (gap_start_ts + pd.Timedelta(days=offset)).strftime("%Y-%m-%d")
-            for evt in events_by_date.get(cur_date, []):
-                reason_lower = (evt.reason or "").lower()
-                if any(kw in reason_lower for kw in ("stockout", "out of stock", "zero inventory", "depleted")):
-                    classification = "confirmed_stockout"
-                    confidence = 0.95
-                    evidence.append(
-                        f"Stock event {evt.id or ''} on {cur_date} explicitly reported stockout: '{evt.reason}'."
-                    )
-                    break
+    # Free-text descriptions are diagnostic only; event reason text is not
+    # authoritative inventory evidence and can never confirm a stockout.
+    for offset in range((gap_end_ts - gap_start_ts).days + 1):
+        cur_date = (gap_start_ts + pd.Timedelta(days=offset)).strftime("%Y-%m-%d")
+        if any(_has_stockout_language(evt.reason) for evt in events_by_date.get(cur_date, [])):
+            evidence.append(
+                f"An event description on {cur_date} contains stockout-related wording; "
+                "free text is unverified and was not used as proof."
+            )
 
     # 3. Check for Corroborating Circumstantial Signals (Replenishment Event ending the gap)
     if classification == "unknown":
@@ -317,17 +324,17 @@ def _classify_gap_period(
             if evt.eventType.upper().replace("-", "_") in ("STOCK_IN", "RETURN")
         ]
 
-        if restock_events and baseline_rate > 0.2:
-            # Significant prior demand abruptly halted and only resumed when stock arrived
+        if restock_events:
+            # This movement pattern is a heuristic signal only; event history
+            # does not establish a running inventory balance.
             classification = "suspected_stockout"
-            confidence = min(0.85, 0.60 + 0.05 * min(5, gap_days))
+            confidence = 0.60
             for r_evt in restock_events:
                 evidence.append(
                     f"Replenishment {r_evt.eventType} of {r_evt.quantity} units logged on "
-                    f"{_utc_date_str(r_evt.createdAt)} (Event ID: {r_evt.id or 'N/A'}), "
-                    "ending the zero-sales gap."
+                    f"{_utc_date_str(r_evt.createdAt)} (Event ID: {r_evt.id or 'N/A'}); "
+                    "this partial movement is heuristic and does not establish historical availability."
                 )
-            evidence.append(f"Preceding daily sales velocity was {baseline_rate:.2f} units/day.")
 
     # 4. Check for Exhaustion Event immediately preceding gap
     if classification == "unknown":
@@ -337,35 +344,29 @@ def _classify_gap_period(
             for evt in events_by_date.get(pre_gap_date, [])
             if evt.eventType.upper().replace("-", "_") == "STOCK_OUT"
         ]
-        if exhaustion_events and baseline_rate > 0.5:
+        if exhaustion_events:
             classification = "suspected_stockout"
-            confidence = 0.70
+            confidence = 0.55
             for ex_evt in exhaustion_events:
                 evidence.append(
-                    f"Significant stock deduction STOCK_OUT of {ex_evt.quantity} units "
-                    f"occurred immediately before gap on {pre_gap_date}."
+                    f"A partial STOCK_OUT movement of {ex_evt.quantity} units occurred immediately "
+                    f"before the gap on {pre_gap_date}; it does not establish a zero balance."
                 )
 
     # 5. Default Unknown when no corroboration exists
     if classification == "unknown":
-        if baseline_rate >= 2.0 and gap_days >= 3:
-            # High historical velocity making prolonged inactivity suspicious, but unconfirmed
-            confidence = 0.50
-            evidence.append(
-                f"Prolonged {gap_days}-day sales halt is statistically suspicious given prior sales rate "
-                f"of {baseline_rate:.2f} units/day, but lacks recorded stock movement events to verify."
-            )
-        else:
-            confidence = 0.25
-            evidence.append(
-                f"No stock movement events or inventory snapshots available around {start_str} to {end_str}. "
-                "Gap could represent natural customer inactivity or an unrecorded stockout."
-            )
+        confidence = 0.25
+        evidence.append(
+            f"No authoritative inventory evidence establishes availability around {start_str} to {end_str}; "
+            "the gap remains unknown."
+        )
 
     # Calculate estimated unmet demand
     estimated_unmet: float | None = None
-    if classification in ("confirmed_stockout", "suspected_stockout") and baseline_rate > 0.0:
-        estimated_unmet = round(baseline_rate * gap_days, 2)
+    if classification in ("confirmed_stockout", "suspected_stockout"):
+        evidence.append(
+            "Unmet demand was not estimated because the request lacks evidence for a complete calendar-day demand denominator."
+        )
 
     return StockoutPeriod(
         startDate=start_str,
@@ -378,34 +379,41 @@ def _classify_gap_period(
     )
 
 
-def _calculate_prior_velocity(
-    obs_by_date: dict[str, int],
-    gap_start: str,
-    window_days: int,
-    first_observed_date: str,
-) -> float:
-    """Calculate moving average daily rate in the lookback window immediately before gap_start."""
-    gap_start_ts = pd.Timestamp(gap_start)
-    first_ts = pd.Timestamp(first_observed_date)
+def _unique_snapshots_by_date(
+    snapshots: Sequence[InventorySnapshotInput],
+) -> dict[str, list[InventorySnapshotInput]]:
+    """Deduplicate identical point balances and retain distinct same-day balances as conflicts."""
+    grouped: dict[str, dict[tuple[int, int], InventorySnapshotInput]] = defaultdict(dict)
+    for snapshot in snapshots:
+        snapshot_date = _utc_date_str(snapshot.asOfDate)
+        if snapshot_date is None:
+            continue
+        balance = (snapshot.quantity, snapshot.reservedQuantity)
+        grouped[snapshot_date].setdefault(balance, snapshot)
+    return {snapshot_date: list(balances.values()) for snapshot_date, balances in grouped.items()}
 
-    lookback_end_ts = gap_start_ts - pd.Timedelta(days=1)
-    if lookback_end_ts < first_ts:
-        return 0.0
 
-    lookback_start_ts = max(first_ts, lookback_end_ts - pd.Timedelta(days=window_days - 1))
-    calendar_days = (lookback_end_ts - lookback_start_ts).days + 1
-    if calendar_days < 1:
-        return 0.0
+def _make_daily_period(
+    day: str,
+    classification: Literal["confirmed_stockout", "suspected_stockout", "unlikely_stockout", "unknown"],
+    confidence: float,
+    evidence: list[str],
+) -> StockoutPeriod:
+    return StockoutPeriod(
+        startDate=day, endDate=day, durationDays=1,
+        classification=classification, confidence=confidence,
+        evidence=evidence, estimatedUnmetDemand=None,
+    )
 
-    total_qty = 0
-    cur = lookback_start_ts
-    while cur <= lookback_end_ts:
-        d_str = cur.strftime("%Y-%m-%d")
-        total_qty += obs_by_date.get(d_str, 0)
-        cur += pd.Timedelta(days=1)
 
-    rate = total_qty / calendar_days
-    return float(rate) if math.isfinite(rate) and rate >= 0.0 else 0.0
+def _date_strings_in_range(start_str: str, end_str: str) -> list[str]:
+    start, end = pd.Timestamp(start_str), pd.Timestamp(end_str)
+    return [(start + pd.Timedelta(days=offset)).strftime("%Y-%m-%d") for offset in range((end - start).days + 1)]
+
+
+def _has_stockout_language(reason: str | None) -> bool:
+    reason_lower = (reason or "").lower()
+    return any(keyword in reason_lower for keyword in ("stockout", "out of stock", "zero inventory", "depleted"))
 
 
 def _group_contiguous_dates(dates: list[str]) -> list[tuple[str, str, int]]:

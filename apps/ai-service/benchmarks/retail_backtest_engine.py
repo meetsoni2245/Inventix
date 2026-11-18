@@ -61,6 +61,24 @@ def _checked_finite_sum(values: Sequence[float], label: str) -> float:
     return total
 
 
+def _choose_holdout_winner(holdout_results: Mapping[str, "HoldoutFoldResult"]) -> str | None:
+    """Return a descriptive holdout winner only from successfully measured candidates."""
+    ranked: list[tuple[float, float, float, str]] = []
+    for model_name, result in holdout_results.items():
+        if result.evaluation_status != "evaluated":
+            continue
+        scores = (result.wape, result.mae, result.rmse)
+        if not any(score is not None and math.isfinite(score) for score in scores):
+            continue
+        ranked.append((
+            result.wape if result.wape is not None and math.isfinite(result.wape) else float("inf"),
+            result.mae if result.mae is not None and math.isfinite(result.mae) else float("inf"),
+            result.rmse if result.rmse is not None and math.isfinite(result.rmse) else float("inf"),
+            model_name,
+        ))
+    return min(ranked)[-1] if ranked else None
+
+
 DEFAULT_HOLDOUT_DAYS: int = 56
 VALID_HORIZONS: tuple[int, ...] = (1, 7, 14)
 
@@ -99,6 +117,10 @@ class HoldoutFoldResult(BaseModel):
     total_horizon_observations: int = 0
     evaluated_observations: int = 0
     censored_observations_count: int = 0
+    excluded_observations_count: int = 0
+    candidate_unscored_observations_count: int = 0
+    candidate_prediction_omissions_count: int = 0
+    candidate_invalid_predictions_count: int = 0
     censoring_percentage: float = 0.0
     actual_demand_sum: float = 0.0
     predicted_demand_sum: float = 0.0
@@ -129,6 +151,7 @@ class ProductBacktestResult(BaseModel):
     selected_holdout_wape: float | None = None
     wape_improvement_pct: float | None = None
     notes: list[str] = Field(default_factory=list)
+    qualification_accounting: dict[str, Any] = Field(default_factory=dict)
 
 
 def create_chronological_partitions(
@@ -221,6 +244,10 @@ def run_product_temporal_backtest(
     missing_date_policy: Literal["impute_zero", "exclude"] = "impute_zero",
     min_successful_folds: int = 2,
     evaluate_holdout_candidates: bool = True,
+    product_alias: str | None = None,
+    qualification_date_statuses: Mapping[str, str] | None = None,
+    qualification_date_bounds: tuple[str | None, str | None] | None = None,
+    qualification_accounting: Mapping[str, Any] | None = None,
 ) -> ProductBacktestResult:
     """Execute leakage-free temporal backtest for a single product across tuning and holdout.
 
@@ -244,11 +271,25 @@ def run_product_temporal_backtest(
         raise ValueError(f"horizon must be one of {VALID_HORIZONS}, got {horizon}")
 
     # 1. Regularize full series
-    reg_df = regularize_daily_series(
-        series=product_series,
-        missing_date_policy=missing_date_policy,
-    )
-    product_id = str(reg_df["productId"].iloc[0]) if not reg_df.empty else "unknown-product"
+    if qualification_date_bounds and qualification_date_bounds[0] and qualification_date_bounds[1]:
+        reg_df = regularize_daily_series(
+            series=product_series,
+            missing_date_policy=missing_date_policy,
+            start_date=qualification_date_bounds[0],
+            end_date=qualification_date_bounds[1],
+        )
+    else:
+        reg_df = regularize_daily_series(
+            series=product_series,
+            missing_date_policy=missing_date_policy,
+        )
+    product_id = product_alias or (str(reg_df["productId"].iloc[0]) if not reg_df.empty else "unknown-product")
+    if qualification_date_statuses is not None and not reg_df.empty:
+        eligible_mask = reg_df["date"].astype(str).map(
+            lambda day: qualification_date_statuses.get(day) == "demand_eligible"
+        )
+        reg_df.loc[~eligible_mask, "observed_quantity"] = float("nan")
+        reg_df.loc[~eligible_mask, "is_missing_date"] = True
 
     # Check minimum span to support holdout + tuning
     min_required_total_days = holdout_days + 14  # At least 14 days of tuning
@@ -270,6 +311,7 @@ def run_product_temporal_backtest(
             ),
             qualification_summary=qualification_summary,
             selection_status="insufficient_evidence",
+            qualification_accounting=dict(qualification_accounting or {}),
             notes=[
                 f"History span ({len(reg_df)} days) is insufficient for {holdout_days}-day holdout + tuning."
             ],
@@ -310,6 +352,8 @@ def run_product_temporal_backtest(
         censor_confirmed_stockouts=censor_confirmed_stockouts,
         censor_suspected_stockouts=censor_suspected_stockouts,
         product_id=product_id,
+        sanitize_exception_reasons=product_alias is not None,
+        require_complete_predictions=product_alias is not None,
     )
 
     tuning_selection: ModelSelectionResult = select_champion(
@@ -356,6 +400,15 @@ def run_product_temporal_backtest(
                         holdout_stockout_dates.add(curr.isoformat())
                         curr = date.fromordinal(curr.toordinal() + 1)
 
+        def holdout_date_kind(day: str, actual: float) -> str:
+            status = (qualification_date_statuses or {}).get(day)
+            if day in holdout_stockout_dates or status == "censored":
+                return "censored"
+            eligible = not pd.isna(actual) and (
+                qualification_date_statuses is None or status == "demand_eligible"
+            )
+            return "eligible" if eligible else "excluded"
+
         # Candidates to evaluate on holdout: baseline + selected (or all requested candidates)
         candidates_to_score = list(effective_candidate_models)
         for model_name in candidates_to_score:
@@ -372,7 +425,33 @@ def run_product_temporal_backtest(
                     censor_suspected_stockouts=censor_suspected_stockouts,
                 )
             except Exception as e:
-                failed_censored_count = sum(1 for d_str in val_dates if d_str in holdout_stockout_dates)
+                failed_censored_count = 0
+                failed_excluded_count = 0
+                failed_unscored_count = 0
+                failed_details: list[dict[str, Any]] = []
+                for day, actual in zip(val_dates, val_actuals):
+                    kind = holdout_date_kind(day, actual)
+                    if kind == "censored":
+                        failed_censored_count += 1
+                        failed_details.append({
+                            "date": day, "predictedQuantityFloat": None, "actual": None,
+                            "is_censored": True, "is_excluded": False,
+                            "is_candidate_unscored": False,
+                        })
+                    elif kind == "excluded":
+                        failed_excluded_count += 1
+                        failed_details.append({
+                            "date": day, "predictedQuantityFloat": None, "actual": None,
+                            "is_censored": False, "is_excluded": True,
+                            "is_candidate_unscored": False,
+                        })
+                    else:
+                        failed_unscored_count += 1
+                        failed_details.append({
+                            "date": day, "predictedQuantityFloat": None, "actual": float(actual),
+                            "is_censored": False, "is_excluded": False,
+                            "is_candidate_unscored": True,
+                        })
                 holdout_results[model_name] = HoldoutFoldResult(
                     model_name=model_name,
                     horizon_days=horizon,
@@ -382,26 +461,103 @@ def run_product_temporal_backtest(
                     total_horizon_observations=len(val_dates),
                     evaluated_observations=0,
                     censored_observations_count=failed_censored_count,
+                    excluded_observations_count=failed_excluded_count,
+                    candidate_unscored_observations_count=failed_unscored_count,
                     censoring_percentage=round((failed_censored_count / len(val_dates)) * 100.0, 2)
                     if val_dates else 0.0,
                     evaluation_status="failed",
-                    reason=f"Model execution failed on holdout: {e}",
+                    reason="Model execution failed on holdout." if product_alias else f"Model execution failed on holdout: {e}",
+                    predictions=failed_details,
                 )
                 continue
 
-            pred_by_date = {p.date: float(p.predictedQuantityFloat) for p in preds}
+            pred_by_date: dict[str, float | None] = {}
+            invalid_prediction_dates: set[str] = set()
+            if product_alias is None:
+                # Preserve the established Task 9 engine behavior for its existing callers.
+                pred_by_date = {p.date: float(p.predictedQuantityFloat) for p in preds}
+            else:
+                for prediction_point in preds:
+                    prediction_date = getattr(prediction_point, "date", None)
+                    if not isinstance(prediction_date, str):
+                        continue
+                    if prediction_date in pred_by_date:
+                        invalid_prediction_dates.add(prediction_date)
+                        continue
+                    raw_prediction = getattr(prediction_point, "predictedQuantityFloat", None)
+                    try:
+                        prediction = float(raw_prediction)
+                    except (TypeError, ValueError, OverflowError):
+                        pred_by_date[prediction_date] = None
+                        invalid_prediction_dates.add(prediction_date)
+                        continue
+                    if not math.isfinite(prediction) or prediction < 0:
+                        pred_by_date[prediction_date] = None
+                        invalid_prediction_dates.add(prediction_date)
+                    else:
+                        pred_by_date[prediction_date] = prediction
 
             filtered_actuals: list[float] = []
             filtered_preds: list[float] = []
             censored_count = 0
+            excluded_count = 0
+            candidate_unscored_count = 0
             total_obs = len(val_dates)
+            detail_rows: list[dict[str, Any]] = []
+            candidate_prediction_invalid = False
+            prediction_omissions = 0
+            invalid_prediction_count = 0
 
             for d_str, actual_val in zip(val_dates, val_actuals):
-                if d_str in holdout_stockout_dates:
+                kind = holdout_date_kind(d_str, actual_val)
+                if kind == "censored":
                     censored_count += 1
+                    detail_rows.append({"date": d_str, "predictedQuantityFloat": None, "actual": None, "is_censored": True, "is_excluded": False, "is_candidate_unscored": False})
+                    continue
+                if kind == "excluded":
+                    excluded_count += 1
+                    detail_rows.append({"date": d_str, "predictedQuantityFloat": None, "actual": None, "is_censored": False, "is_excluded": True, "is_candidate_unscored": False})
+                    continue
+                prediction = pred_by_date.get(d_str)
+                if product_alias is None:
+                    prediction = pred_by_date.get(d_str, 0.0)
+                    filtered_actuals.append(actual_val)
+                    filtered_preds.append(prediction)
+                    detail_rows.append({"date": d_str, "predictedQuantityFloat": prediction, "actual": float(actual_val), "is_censored": False, "is_excluded": False, "is_candidate_unscored": False})
+                    continue
+                if d_str not in pred_by_date or prediction is None or d_str in invalid_prediction_dates:
+                    candidate_prediction_invalid = True
+                    prediction_omissions += int(d_str not in pred_by_date)
+                    invalid_prediction_count += int(d_str in pred_by_date)
+                    candidate_unscored_count += 1
+                    detail_rows.append({"date": d_str, "predictedQuantityFloat": None, "actual": float(actual_val), "is_censored": False, "is_excluded": False, "is_candidate_unscored": True})
                     continue
                 filtered_actuals.append(actual_val)
-                filtered_preds.append(pred_by_date.get(d_str, 0.0))
+                filtered_preds.append(prediction)
+                detail_rows.append({"date": d_str, "predictedQuantityFloat": prediction, "actual": float(actual_val), "is_censored": False, "is_excluded": False, "is_candidate_unscored": False})
+
+            if candidate_prediction_invalid:
+                for row in detail_rows:
+                    if not row["is_censored"] and not row["is_excluded"]:
+                        if not row["is_candidate_unscored"]:
+                            candidate_unscored_count += 1
+                        row["predictedQuantityFloat"] = None
+                        row["is_candidate_unscored"] = True
+                holdout_results[model_name] = HoldoutFoldResult(
+                    model_name=model_name, horizon_days=horizon,
+                    forecast_origin=boundaries.tuning_end_date,
+                    validation_start_date=val_dates[0], validation_end_date=val_dates[-1],
+                    total_horizon_observations=total_obs,
+                    evaluated_observations=0, censored_observations_count=censored_count,
+                    excluded_observations_count=excluded_count,
+                    candidate_unscored_observations_count=candidate_unscored_count,
+                    candidate_prediction_omissions_count=prediction_omissions,
+                    candidate_invalid_predictions_count=invalid_prediction_count,
+                    evaluation_status="failed",
+                    reason="Candidate omitted or returned an invalid prediction for an eligible holdout date.",
+                    predictions=detail_rows,
+                )
+                continue
 
             censoring_pct = round((censored_count / total_obs) * 100.0, 2) if total_obs > 0 else 0.0
 
@@ -417,9 +573,11 @@ def run_product_temporal_backtest(
                     total_horizon_observations=total_obs,
                     evaluated_observations=0,
                     censored_observations_count=censored_count,
+                    excluded_observations_count=excluded_count,
                     censoring_percentage=censoring_pct,
                     evaluation_status="insufficient_observations",
-                    reason="All holdout validation dates were censored or unavailable.",
+                    reason="All holdout dates were censored or unavailable/unqualified after missing-date exclusion.",
+                    predictions=detail_rows,
                 )
                 continue
 
@@ -452,21 +610,14 @@ def run_product_temporal_backtest(
                 total_horizon_observations=total_obs,
                 evaluated_observations=len(filtered_actuals),
                 censored_observations_count=censored_count,
+                excluded_observations_count=excluded_count,
                 censoring_percentage=censoring_pct,
                 actual_demand_sum=actual_sum,
                 predicted_demand_sum=pred_sum,
                 absolute_error_sum=absolute_error_sum,
                 squared_error_sum=squared_error_sum,
                 evaluation_status="evaluated",
-                predictions=[
-                    {
-                        "date": date_by_date,
-                        "predictedQuantityFloat": pred_by_date.get(date_by_date, 0.0),
-                        "actual": float(actual_by_date),
-                        "is_censored": date_by_date in holdout_stockout_dates,
-                    }
-                    for date_by_date, actual_by_date in zip(val_dates, val_actuals)
-                ],
+                predictions=detail_rows,
             )
             holdout_results[model_name] = holdout_fold
 
@@ -483,19 +634,12 @@ def run_product_temporal_backtest(
                         2,
                     )
 
-    # Determine holdout winner based on WAPE (or MAE if WAPE is None/tie)
-    holdout_winner = None
-    if holdout_results:
-        scored = []
-        for m_name, hr in holdout_results.items():
-            w = hr.wape if hr.wape is not None else float("inf")
-            scored.append((w, hr.mae, m_name))
-        scored.sort()
-        holdout_winner = scored[0][2]
+    # Descriptive only: failed or insufficient candidates cannot "win" a holdout.
+    holdout_winner = _choose_holdout_winner(holdout_results)
 
     # Convert tuning evaluation into dictionary summary for serializability
     tuning_eval_dict = {
-        "productId": tuning_eval_res.productId,
+        "productId": product_id,
         "completedFolds": tuning_eval_res.completedFolds,
         "evaluationWindows": tuning_eval_res.evaluationWindows,
         "models": {k: v.status for k, v in tuning_eval_res.models.items()},
@@ -505,9 +649,54 @@ def run_product_temporal_backtest(
         "status": tuning_selection.status,
         "selected_model": tuning_selection.selected_model,
         "primary_metric": tuning_selection.primary_metric,
-        "explanation": tuning_selection.explanation,
+        "explanation": tuning_selection.explanation.replace(tuning_eval_res.productId, product_id),
         "fallback_model": tuning_selection.fallback_model,
     }
+
+    result_accounting = dict(qualification_accounting or {})
+    if qualification_date_statuses is not None:
+        tuning_actuals = tuning_df["observed_quantity"].astype(float)
+        result_accounting["eligible_tuning_observations"] = int(tuning_actuals.notna().sum())
+        scored_holdout = holdout_df.iloc[:horizon]
+        scored_dates = scored_holdout["date"].astype(str).tolist()
+        statuses = [qualification_date_statuses.get(day) for day in scored_dates]
+        actuals_present = scored_holdout["observed_quantity"].notna().tolist()
+        eligible_holdout_count = sum(
+            1 for status, present in zip(statuses, actuals_present)
+            if status == "demand_eligible" and present
+        )
+        censored_holdout_count = sum(1 for status in statuses if status == "censored")
+        missing_holdout_count = sum(1 for status in statuses if status is None)
+        unqualified_holdout_count = sum(
+            1 for status in statuses if status not in (None, "demand_eligible", "censored")
+        )
+        result_accounting.update({
+            "eligible_holdout_observations": eligible_holdout_count,
+            "missing_holdout_dates": missing_holdout_count,
+            "censored_holdout_dates": censored_holdout_count,
+            "unqualified_holdout_dates": unqualified_holdout_count,
+            "excluded_holdout_dates": missing_holdout_count + unqualified_holdout_count,
+            "candidate_prediction_omissions": sum(
+                fold.candidate_prediction_omissions_count for fold in holdout_results.values()
+            ),
+            "candidate_invalid_predictions": sum(
+                fold.candidate_invalid_predictions_count for fold in holdout_results.values()
+            ),
+            "candidate_unscored_observations": sum(
+                fold.candidate_unscored_observations_count for fold in holdout_results.values()
+            ),
+            "candidate_execution_failures": sum(
+                1 for fold in holdout_results.values()
+                if fold.evaluation_status == "failed"
+                and fold.reason == "Model execution failed on holdout."
+            ),
+            "final_scored_observations": (
+                holdout_results[selected_model].evaluated_observations
+                if selected_model in holdout_results
+                and holdout_results[selected_model].evaluation_status == "evaluated"
+                else 0
+            ),
+        })
 
     return ProductBacktestResult(
         product_key=product_id,
@@ -524,5 +713,6 @@ def run_product_temporal_backtest(
         baseline_holdout_wape=baseline_holdout_wape,
         selected_holdout_wape=selected_holdout_wape,
         wape_improvement_pct=wape_improvement,
-        notes=tuning_eval_res.notes,
+        notes=["Qualification-safe benchmark results use pseudonymous product aliases."] if product_alias else tuning_eval_res.notes,
+        qualification_accounting=result_accounting,
     )

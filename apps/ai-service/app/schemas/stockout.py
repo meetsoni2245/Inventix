@@ -64,9 +64,9 @@ class StockoutPeriod(BaseModel):
         "unknown",
     ] = Field(
         description=(
-            "Degree of certainty: 'confirmed_stockout' (proven by zero-inventory snapshot or explicit log), "
-            "'suspected_stockout' (sales gap corroborated by replenishment/stockout events), "
-            "'unlikely_stockout' (evidence of positive stock on shelf), or "
+            "Evidence classification: 'confirmed_stockout' (zero available units in a non-conflicting point snapshot on this date), "
+            "'suspected_stockout' (heuristic movement pattern only; not proof of historical availability), "
+            "'unlikely_stockout' (positive available units in a point snapshot on this date), or "
             "'unknown' (gap without corroborating stock events)."
         )
     )
@@ -86,8 +86,8 @@ class StockoutPeriod(BaseModel):
         default=None,
         ge=0.0,
         description=(
-            "Estimated lost customer demand during this stockout period based on historical sales rate. "
-            "Null when baseline demand rate is unestablished or zero."
+            "Estimated unmet demand only when a defensible calendar-day baseline exists. "
+            "Null when completeness evidence is insufficient; positive-sales-date averages are not used as daily demand."
         ),
     )
 
@@ -113,7 +113,7 @@ class ProductStockoutAnalysis(BaseModel):
     totalEstimatedUnmetDemand: float = Field(
         default=0.0,
         ge=0.0,
-        description="Sum of estimated unmet demand across all confirmed and suspected periods.",
+        description="Sum of available period estimates; zero is a compatibility placeholder when period estimates are unavailable, as explained in limitations.",
     )
     periods: list[StockoutPeriod] = Field(
         default_factory=list,
@@ -150,7 +150,7 @@ class StockoutDetectionRequest(BaseModel):
         default=14,
         ge=1,
         le=365,
-        description="Lookback window in days used to determine normal baseline daily sales rate.",
+        description="Compatibility lookback setting; no calendar-day demand baseline is produced without explicit completeness evidence.",
     )
 
 

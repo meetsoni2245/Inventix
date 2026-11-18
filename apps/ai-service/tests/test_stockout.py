@@ -97,20 +97,20 @@ def test_confirmed_stockout_via_zero_inventory_snapshot() -> None:
     resp = detect_stockouts(sales, inventory_snapshots=snapshots)
     assert resp.productCount == 1
     analysis = resp.products[0]
-    assert len(analysis.periods) == 1
+    assert [(p.startDate, p.endDate, p.classification) for p in analysis.periods] == [
+        ("2026-05-04", "2026-05-04", "unknown"),
+        ("2026-05-05", "2026-05-05", "confirmed_stockout"),
+        ("2026-05-06", "2026-05-06", "unknown"),
+    ]
+    assert analysis.confirmedStockoutDays == 1
+    assert analysis.totalEstimatedUnmetDemand == 0.0
+    assert analysis.periods[1].estimatedUnmetDemand is None
+    assert any("0 available units" in ev for ev in analysis.periods[1].evidence)
+    assert all(p.estimatedUnmetDemand is None for p in (analysis.periods[0], analysis.periods[2]))
 
-    period = analysis.periods[0]
-    assert period.startDate == "2026-05-04"
-    assert period.endDate == "2026-05-06"
-    assert period.durationDays == 3
-    assert period.classification == "confirmed_stockout"
-    assert period.confidence >= 0.90
-    assert any("0 available units" in ev for ev in period.evidence)
-    # Estimated unmet demand based on 5 units/day * 3 days = 15.0
-    assert period.estimatedUnmetDemand == 15.0
 
-
-def test_confirmed_stockout_via_explicit_stock_event_reason() -> None:
+@pytest.mark.parametrize("reason", ["Zero inventory - stockout reached", "Product depleted"])
+def test_free_text_stockout_reason_is_diagnostic_not_confirmation(reason: str) -> None:
     sales = _daily_sales(
         PRODUCT_A,
         [
@@ -125,16 +125,31 @@ def test_confirmed_stockout_via_explicit_stock_event_reason() -> None:
             productId=PRODUCT_A,
             eventType="STOCK_OUT",
             quantity=2,
-            reason="Zero inventory - stockout reached",
+            reason=reason,
             createdAt="2026-06-02 09:00:00",
         )
     ]
 
     resp = detect_stockouts(sales, stock_events=events)
     period = resp.products[0].periods[0]
-    assert period.classification == "confirmed_stockout"
-    assert period.confidence >= 0.90
-    assert any("explicitly reported stockout" in ev for ev in period.evidence)
+    assert period.classification == "unknown"
+    assert period.estimatedUnmetDemand is None
+    assert any("free text is unverified" in ev for ev in period.evidence)
+    assert reason not in " ".join(period.evidence)
+
+
+def test_partial_stock_movements_do_not_establish_historical_availability() -> None:
+    sales = _daily_sales(PRODUCT_A, [("2026-06-10", 5), ("2026-06-14", 5)])
+    events = [
+        StockEventInput(productId=PRODUCT_A, eventType="STOCK_OUT", quantity=3, createdAt="2026-06-11"),
+        StockEventInput(productId=PRODUCT_A, eventType="SALE", quantity=1, createdAt="2026-06-12"),
+        StockEventInput(productId=PRODUCT_A, eventType="RETURN", quantity=1, createdAt="2026-06-12"),
+    ]
+    response = detect_stockouts(sales, stock_events=events)
+    assert len(response.products[0].periods) == 1
+    assert response.products[0].periods[0].durationDays == 3
+    assert response.products[0].periods[0].classification == "unknown"
+    assert response.products[0].totalEstimatedUnmetDemand == 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -171,8 +186,10 @@ def test_suspected_stockout_via_replenishment_event() -> None:
     assert period.classification == "suspected_stockout"
     assert 0.60 <= period.confidence <= 0.85
     assert any("Replenishment STOCK_IN of 50 units" in ev for ev in period.evidence)
-    # 4 days gap * 5 units/day = 20.0
-    assert period.estimatedUnmetDemand == 20.0
+    assert period.estimatedUnmetDemand is None
+    assert any("calendar-day demand denominator" in ev for ev in period.evidence)
+    assert resp.products[0].totalEstimatedUnmetDemand == 0.0
+    assert any("calendar-day demand rates" in limitation.lower() for limitation in resp.products[0].limitations)
 
 
 def test_suspected_stockout_via_preceding_stockout_deduction() -> None:
@@ -197,8 +214,9 @@ def test_suspected_stockout_via_preceding_stockout_deduction() -> None:
     resp = detect_stockouts(sales, stock_events=events)
     period = resp.products[0].periods[0]
     assert period.classification == "suspected_stockout"
-    assert period.confidence >= 0.70
-    assert any("Significant stock deduction STOCK_OUT" in ev for ev in period.evidence)
+    assert period.confidence == 0.55
+    assert any("partial STOCK_OUT movement" in ev for ev in period.evidence)
+    assert period.estimatedUnmetDemand is None
 
 
 # ---------------------------------------------------------------------------
@@ -225,11 +243,86 @@ def test_unlikely_stockout_when_snapshot_shows_positive_stock() -> None:
     ]
 
     resp = detect_stockouts(sales, inventory_snapshots=snapshots)
-    period = resp.products[0].periods[0]
-    assert period.classification == "unlikely_stockout"
-    assert period.confidence >= 0.80
-    assert any("23 available units in stock" in ev for ev in period.evidence)
-    assert period.estimatedUnmetDemand is None
+    periods = resp.products[0].periods
+    assert [period.classification for period in periods] == ["unknown", "unlikely_stockout", "unknown"]
+    assert periods[1].confidence >= 0.80
+    assert any("23 available units" in ev for ev in periods[1].evidence)
+    assert all(period.estimatedUnmetDemand is None for period in periods)
+
+
+def test_no_history_positive_snapshot_is_reported_for_its_date() -> None:
+    response = detect_stockouts(None, inventory_snapshots=[InventorySnapshotInput(
+        productId=PRODUCT_A, quantity=8, reservedQuantity=2, asOfDate="2026-09-03 10:00:00",
+    )])
+    analysis = response.products[0]
+    assert [(period.startDate, period.classification) for period in analysis.periods] == [
+        ("2026-09-03", "unlikely_stockout"),
+    ]
+    assert analysis.confirmedStockoutDays == 0
+    assert analysis.periods[0].estimatedUnmetDemand is None
+
+
+def test_no_history_conflicting_same_date_snapshots_are_unknown() -> None:
+    response = detect_stockouts(None, inventory_snapshots=[
+        InventorySnapshotInput(productId=PRODUCT_A, quantity=0, asOfDate="2026-09-03"),
+        InventorySnapshotInput(productId=PRODUCT_A, quantity=5, asOfDate="2026-09-03"),
+    ])
+    analysis = response.products[0]
+    assert len(analysis.periods) == 1
+    assert analysis.periods[0].classification == "unknown"
+    assert analysis.confirmedStockoutDays == 0
+
+
+def test_no_history_identical_zero_snapshots_count_once() -> None:
+    snapshot = InventorySnapshotInput(
+        productId=PRODUCT_A, quantity=0, reservedQuantity=0, asOfDate="2026-09-03",
+    )
+    response = detect_stockouts(None, inventory_snapshots=[snapshot, snapshot.model_copy()])
+    analysis = response.products[0]
+    assert len(analysis.periods) == 1
+    assert analysis.periods[0].classification == "confirmed_stockout"
+    assert analysis.confirmedStockoutDays == 1
+
+
+def test_no_history_multiple_conflicts_produce_one_unknown_day() -> None:
+    response = detect_stockouts(None, inventory_snapshots=[
+        InventorySnapshotInput(productId=PRODUCT_A, quantity=0, asOfDate="2026-09-03"),
+        InventorySnapshotInput(productId=PRODUCT_A, quantity=0, asOfDate="2026-09-03"),
+        InventorySnapshotInput(productId=PRODUCT_A, quantity=5, asOfDate="2026-09-03"),
+        InventorySnapshotInput(productId=PRODUCT_A, quantity=5, asOfDate="2026-09-03"),
+    ])
+    analysis = response.products[0]
+    assert len(analysis.periods) == 1
+    assert analysis.periods[0].classification == "unknown"
+    assert analysis.confirmedStockoutDays == 0
+
+
+def test_snapshot_outside_observed_span_does_not_classify_gap() -> None:
+    sales = _daily_sales(PRODUCT_A, [("2026-09-10", 5), ("2026-09-12", 5)])
+    response = detect_stockouts(sales, inventory_snapshots=[
+        InventorySnapshotInput(productId=PRODUCT_A, quantity=0, asOfDate="2026-09-09"),
+        InventorySnapshotInput(productId=PRODUCT_A, quantity=9, asOfDate="2026-09-13"),
+    ])
+    analysis = response.products[0]
+    assert len(analysis.periods) == 1
+    assert analysis.periods[0].startDate == "2026-09-11"
+    assert analysis.periods[0].classification == "unknown"
+    assert analysis.confirmedStockoutDays == 0
+
+
+def test_snapshot_period_days_and_confirmed_count_reconcile_by_unique_date() -> None:
+    sales = _daily_sales(PRODUCT_A, [("2026-09-01", 5), ("2026-09-05", 5)])
+    same_day_zero = InventorySnapshotInput(
+        productId=PRODUCT_A, quantity=0, reservedQuantity=0, asOfDate="2026-09-03",
+    )
+    response = detect_stockouts(sales, inventory_snapshots=[
+        same_day_zero, same_day_zero.model_copy(),
+    ])
+    analysis = response.products[0]
+    assert len(analysis.periods) == analysis.totalSalesGapDays == 3
+    assert sum(p.durationDays for p in analysis.periods) == 3
+    assert sum(p.classification == "confirmed_stockout" for p in analysis.periods) == 1
+    assert analysis.confirmedStockoutDays == 1
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +343,7 @@ def test_unknown_classification_when_no_corroborating_evidence_exists() -> None:
     assert period.classification == "unknown"
     assert period.confidence <= 0.40
     assert period.estimatedUnmetDemand is None
-    assert any("No stock movement events or inventory snapshots" in ev for ev in period.evidence)
+    assert any("No authoritative inventory evidence" in ev for ev in period.evidence)
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +442,7 @@ def test_current_snapshot_without_asofdate_does_not_assert_historical_stockout()
     # Must NOT create a period with startDate="current"
     assert all(p.startDate != "current" for p in analysis.periods)
     assert analysis.periods == []
-    assert any("lacks a historical asOfDate" in lim for lim in analysis.limitations)
+    assert any("without a valid date" in lim for lim in analysis.limitations)
 
 
 def test_normal_sales_event_does_not_falsely_trigger_suspected_stockout() -> None:

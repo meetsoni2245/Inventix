@@ -501,3 +501,121 @@ def test_sma_fallback_eligibility():
     assert result.status == "selected"
     assert result.selected_model == "moving_average"
     assert result.fallback_model == "moving_average"
+
+
+def _exact_fold(start: str, error: float = 1.0) -> FoldEvaluationMetrics:
+    return replace(
+        mk_fold(
+            start,
+            mae=error,
+            rmse=error,
+            wape=100.0 if error > 0 else None,
+            evaluatedObservations=1,
+            actualDemandSum=error,
+            predictedDemandSum=0.0,
+        ),
+        absoluteErrorSum=error,
+        squaredErrorSum=error * error,
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("absoluteErrorSum", math.nan),
+        ("absoluteErrorSum", math.inf),
+        ("absoluteErrorSum", -math.inf),
+        ("absoluteErrorSum", -1.0),
+        ("absoluteErrorSum", True),
+        ("absoluteErrorSum", "1.0"),
+        ("absoluteErrorSum", 10**10000),
+        ("squaredErrorSum", math.nan),
+        ("squaredErrorSum", math.inf),
+        ("squaredErrorSum", -math.inf),
+        ("squaredErrorSum", -1.0),
+        ("squaredErrorSum", True),
+        ("squaredErrorSum", "1.0"),
+        ("squaredErrorSum", 10**10000),
+    ],
+    ids=[
+        "absolute-nan", "absolute-inf", "absolute-negative-inf", "absolute-negative", "absolute-bool", "absolute-string", "absolute-oversized",
+        "squared-nan", "squared-inf", "squared-negative-inf", "squared-negative", "squared-bool", "squared-string", "squared-oversized",
+    ],
+)
+def test_invalid_exact_error_totals_make_candidate_ineligible(field, value):
+    folds = [_exact_fold("2023-01-01"), _exact_fold("2023-01-02")]
+    folds[0] = replace(folds[0], **{field: value})
+    result = select_champion(build_evaluation([mk_candidate("bad_exact", "evaluated", folds)]))
+    assert result.status == "no_eligible_candidate"
+    assert result.selected_model is None
+
+
+def test_one_malformed_exact_fold_invalidates_whole_candidate():
+    folds = [_exact_fold("2023-01-01"), _exact_fold("2023-01-02")]
+    folds[1] = replace(folds[1], squaredErrorSum=math.nan)
+    result = select_champion(build_evaluation([mk_candidate("partial_bad", "evaluated", folds)]))
+    assert result.status == "no_eligible_candidate"
+    assert result.selected_model is None
+
+
+def test_malformed_exact_candidate_cannot_beat_valid_candidate():
+    valid = mk_candidate(
+        "valid_model", "evaluated",
+        [mk_fold("2023-01-01", mae=2, rmse=2, wape=20), mk_fold("2023-01-02", mae=2, rmse=2, wape=20)],
+    )
+    invalid_folds = [_exact_fold("2023-01-01", 0.0), _exact_fold("2023-01-02", 0.0)]
+    invalid_folds[0] = replace(invalid_folds[0], absoluteErrorSum=math.nan)
+    malformed = mk_candidate("malformed_winner", "evaluated", invalid_folds)
+    result = select_champion(build_evaluation([malformed, valid]))
+    assert result.status == "selected"
+    assert result.selected_model == "valid_model"
+    assert [item.model_name for item in result.ranking] == ["valid_model"]
+
+
+def test_all_candidates_with_malformed_exact_evidence_are_rejected():
+    candidates = []
+    for name, field, value in (
+        ("bad_abs", "absoluteErrorSum", math.inf),
+        ("bad_sq", "squaredErrorSum", -1.0),
+    ):
+        folds = [_exact_fold("2023-01-01"), _exact_fold("2023-01-02")]
+        folds[0] = replace(folds[0], **{field: value})
+        candidates.append(mk_candidate(name, "evaluated", folds))
+    result = select_champion(build_evaluation(candidates))
+    assert result.status == "no_eligible_candidate"
+    assert result.selected_model is None
+
+
+def test_exact_error_aggregate_overflow_rejects_candidate():
+    folds = [_exact_fold("2023-01-01", 1e154), _exact_fold("2023-01-02", 1e154)]
+    result = select_champion(build_evaluation([mk_candidate("overflow", "evaluated", folds)]))
+    assert result.status == "no_eligible_candidate"
+    assert result.selected_model is None
+
+
+def test_partial_exact_error_evidence_is_rejected():
+    folds = [_exact_fold("2023-01-01"), _exact_fold("2023-01-02")]
+    folds[0] = replace(folds[0], squaredErrorSum=None)
+    result = select_champion(build_evaluation([mk_candidate("partial", "evaluated", folds)]))
+    assert result.status == "no_eligible_candidate"
+    assert result.selected_model is None
+
+
+def test_exact_error_evidence_must_match_reported_fold_wape():
+    folds = [_exact_fold("2023-01-01"), _exact_fold("2023-01-02")]
+    folds[0] = replace(folds[0], wape=12.5)
+    result = select_champion(build_evaluation([mk_candidate("inconsistent_wape", "evaluated", folds)]))
+    assert result.status == "no_eligible_candidate"
+    assert result.selected_model is None
+
+
+@pytest.mark.parametrize(
+    "count", [True, 1.5, -1, 10**10000],
+    ids=["boolean", "non-integer", "negative", "oversized"],
+)
+def test_invalid_fold_observation_counts_make_candidate_ineligible(count):
+    folds = [_exact_fold("2023-01-01"), _exact_fold("2023-01-02")]
+    folds[0] = replace(folds[0], evaluatedObservations=count)
+    result = select_champion(build_evaluation([mk_candidate("bad_count", "evaluated", folds)]))
+    assert result.status == "no_eligible_candidate"
+    assert result.selected_model is None

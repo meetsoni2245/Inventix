@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import json
 from datetime import date, timedelta
 from typing import Any
 
@@ -41,6 +42,7 @@ def _generate_synthetic_records(
             "units_sold": base_qty + (i % 5),
             "availability_status": availability,
             "observation_completeness": completeness,
+            "demand_censoring_status": "none",
             "promotion_flag": (i % 7 == 0),
             "discount_depth": 0.15 if (i % 7 == 0) else 0.0,
             "selling_price": 19.99,
@@ -60,6 +62,64 @@ def test_qualify_empty_dataset():
 
     res_none = qualify_retail_data(None)
     assert res_none.report.total_records_received == 0
+
+
+def test_missing_evidence_remains_valid_recorded_but_not_demand_eligible():
+    result = qualify_retail_data([{
+        "product_key": "P1",
+        "business_date": "2026-01-01",
+        "units_sold": 4,
+    }])
+
+    assert result.report.valid_records_count == 1
+    assert result.report.demand_eligible_record_count == 0
+    record = result.qualified_records[0]
+    assert record.availability_status == "unknown"
+    assert record.observation_completeness == "unknown"
+    assert record.demand_eligible is False
+    assert result.report.unknown_lifecycle_count == 1
+    assert result.report.unknown_assortment_count == 1
+    assert result.product_summaries["product_1"].is_seasonally_eligible is False
+
+
+def test_invalid_lifecycle_and_assortment_values_are_unknown():
+    result = qualify_retail_data([{
+        "product_key": "P1",
+        "business_date": "2026-01-01",
+        "units_sold": 4,
+        "availability_status": "available",
+        "observation_completeness": "complete",
+        "demand_censoring_status": "none",
+        "lifecycle_state": "assume-active",
+        "assortment_status": "assume-regular",
+    }])
+
+    assert result.qualified_records[0].lifecycle_state == "unknown"
+    assert result.qualified_records[0].assortment_status == "unknown"
+    assert result.report.unknown_lifecycle_count == 1
+    assert result.report.unknown_assortment_count == 1
+    assert result.report.demand_eligible_record_count == 1
+    assert result.product_summaries["product_1"].is_seasonally_eligible is False
+
+
+def test_qualification_result_replaces_raw_product_keys_with_opaque_aliases():
+    raw_product_key = "raw-product-id-7e9b"
+    result = qualify_retail_data([{
+        "product_key": raw_product_key,
+        "business_date": "2026-01-01",
+        "units_sold": 4,
+    }])
+
+    assert set(result.product_summaries) == {"product_1"}
+    assert result.qualified_records[0].product_key == "product_1"
+    serialized = json.dumps({
+        "report": result.report.model_dump(),
+        "qualified_records": [record.model_dump() for record in result.qualified_records],
+        "product_summaries": {
+            key: summary.model_dump() for key, summary in result.product_summaries.items()
+        },
+    })
+    assert raw_product_key not in serialized
 
 
 # 2. Rule 1: Invalid business dates
@@ -104,7 +164,7 @@ def test_rule_missing_date_coverage():
     ]
     res = qualify_retail_data(records)
     assert res.report.valid_records_count == 3
-    summary = res.product_summaries["P1"]
+    summary = res.product_summaries["product_1"]
     assert summary.history_span_days == 5
     assert summary.missing_calendar_days_count == 2
     assert "2023-01-02" in summary.missing_calendar_dates
@@ -139,7 +199,7 @@ def test_rule_incomplete_observations():
     assert res.report.valid_records_count == 2
     assert res.report.incomplete_observation_count == 1
     # Check that incomplete observation is flagged as censored demand
-    assert res.qualified_records[0].is_censored is False
+    assert res.qualified_records[0].is_censored is None
     assert res.qualified_records[1].is_censored is True
 
 
@@ -159,7 +219,7 @@ def test_rule_stockout_and_partial_availability():
 
     # Confirmed stockout and partial availability must be marked censored
     censored_status = [r.is_censored for r in res.qualified_records]
-    assert censored_status == [False, True, True, False]
+    assert censored_status == [None, True, True, None]
 
     # Test exclusion option
     res_excl = qualify_retail_data(records, exclude_confirmed_stockouts_from_valid_demand=True)
@@ -217,15 +277,15 @@ def test_rule_seasonal_model_history_eligibility():
     assert res.report.total_unique_products == 3
 
     # P1 has 182 days span and 182 observations -> eligible
-    assert res.product_summaries["P1"].is_seasonally_eligible is True
-    assert res.product_summaries["P1"].history_span_days == 182
+    assert res.product_summaries["product_1"].is_seasonally_eligible is True
+    assert res.product_summaries["product_1"].history_span_days == 182
 
     # P2 has 175 days span (< 182 days) -> ineligible
-    assert res.product_summaries["P2"].is_seasonally_eligible is False
-    assert any("less than the required 26 weeks" in n for n in res.product_summaries["P2"].eligibility_notes)
+    assert res.product_summaries["product_2"].is_seasonally_eligible is False
+    assert any("less than the required 26 weeks" in n for n in res.product_summaries["product_2"].eligibility_notes)
 
     # P3 has 200 days span and 133 observations (>= 91 obs) -> eligible
-    assert res.product_summaries["P3"].is_seasonally_eligible is True
+    assert res.product_summaries["product_3"].is_seasonally_eligible is True
 
     assert res.report.seasonally_eligible_products_count == 2
     assert res.report.insufficient_history_products_count == 1

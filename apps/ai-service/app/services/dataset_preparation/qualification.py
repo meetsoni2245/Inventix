@@ -21,7 +21,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 MIN_WEEKS_SEASONAL_ELIGIBILITY: int = 26
 MIN_DAYS_SEASONAL_ELIGIBILITY: int = MIN_WEEKS_SEASONAL_ELIGIBILITY * 7  # 182 days
@@ -39,39 +39,62 @@ ObservationCompleteness = Literal[
     "unknown",
 ]
 
+DemandCensoringStatus = Literal[
+    "none",
+    "suspected_stockout",
+    "confirmed_stockout",
+    "other",
+    "unknown",
+]
+
 
 class QualifiedDailyRecord(BaseModel):
-    """A qualified and normalized single-day retail record."""
+    """A qualified daily record with a per-result opaque product alias."""
 
     model_config = ConfigDict(extra="forbid")
 
-    product_key: str = Field(description="Pseudonymous product identifier")
+    @field_validator("units_sold", mode="before")
+    @classmethod
+    def reject_boolean_units_sold(cls, value: Any) -> Any:
+        """A bool is numerically coercible to 0/1 but is never a sales quantity."""
+        if isinstance(value, bool):
+            raise ValueError("units_sold must be a numeric quantity, not a boolean")
+        return value
+
+    product_key: str = Field(description="Opaque per-result product alias; never the source key")
     business_date: str = Field(description="Local calendar date in YYYY-MM-DD format")
     units_sold: float = Field(description="Non-negative finite sales units")
     availability_status: AvailabilityStatus = Field(
-        default="available", description="Inventory availability classification"
+        default="unknown", description="Inventory availability classification"
     )
     observation_completeness: ObservationCompleteness = Field(
-        default="complete", description="Capture completeness status"
+        default="unknown", description="Capture completeness status"
     )
-    is_censored: bool = Field(
-        default=False,
-        description="True if demand is censored (e.g. confirmed stockout or incomplete capture)",
+    demand_censoring_status: DemandCensoringStatus = Field(
+        default="unknown", description="Independent evidence about demand censoring"
+    )
+    is_censored: bool | None = Field(
+        default=None,
+        description="True if censored, false only when explicitly ruled out, otherwise unknown",
     )
     promotion_flag: bool | None = Field(default=None, description="Promotion active flag")
     discount_depth: float | None = Field(default=None, description="Discount depth ratio")
     selling_price: float | None = Field(default=None, description="Selling price")
     holiday_info: str | None = Field(default=None, description="Holiday or calendar event label")
     lifecycle_state: str | None = Field(
-        default="active", description="Product lifecycle state (launch, active, discontinued)"
+        default="unknown", description="Product lifecycle state (launch, active, discontinued, unknown)"
     )
     assortment_status: str | None = Field(
-        default="regular", description="Assortment status (regular, migration, phased_out)"
+        default="unknown", description="Assortment status (regular, migration, phased_out, unknown)"
+    )
+    demand_eligible: bool = Field(
+        default=False,
+        description="True only when completeness and availability are explicitly qualified and demand is uncensored.",
     )
 
 
 class ProductQualificationSummary(BaseModel):
-    """Product-level qualification and eligibility summary."""
+    """Product-level qualification summary using an opaque per-result alias."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -80,11 +103,16 @@ class ProductQualificationSummary(BaseModel):
     last_date: str | None = None
     history_span_days: int = 0
     valid_record_count: int = 0
+    demand_eligible_record_count: int = 0
     total_units_sold: float = 0.0
     confirmed_stockout_days: int = 0
     partial_availability_days: int = 0
     unknown_availability_days: int = 0
     incomplete_observation_days: int = 0
+    unknown_completeness_days: int = 0
+    unknown_lifecycle_days: int = 0
+    unknown_assortment_days: int = 0
+    unknown_censoring_days: int = 0
     missing_calendar_dates: list[str] = Field(default_factory=list)
     missing_calendar_days_count: int = 0
     is_seasonally_eligible: bool = Field(
@@ -92,7 +120,7 @@ class ProductQualificationSummary(BaseModel):
         description="Requires >= 26 weeks (182 days) of history span and >= 182 observations",
     )
     eligibility_notes: list[str] = Field(default_factory=list)
-    lifecycle_state: str = "active"
+    lifecycle_state: str = "unknown"
 
 
 class RetailDataQualificationReport(BaseModel):
@@ -110,6 +138,11 @@ class RetailDataQualificationReport(BaseModel):
     invalid_date_count: int = 0
     timezone_inconsistency_count: int = 0
     incomplete_observation_count: int = 0
+    unknown_completeness_count: int = 0
+    unknown_lifecycle_count: int = 0
+    unknown_assortment_count: int = 0
+    unknown_censoring_count: int = 0
+    demand_eligible_record_count: int = 0
     confirmed_stockout_days_count: int = 0
     partial_availability_days_count: int = 0
     unknown_availability_days_count: int = 0
@@ -125,7 +158,7 @@ class RetailDataQualificationReport(BaseModel):
 
 @dataclass(frozen=True)
 class RetailDataQualificationResult:
-    """Complete result of retail data qualification."""
+    """Complete result; record and summary keys are opaque aliases, not source IDs."""
 
     report: RetailDataQualificationReport
     qualified_records: list[QualifiedDailyRecord]
@@ -312,7 +345,7 @@ def qualify_retail_data(
             continue
 
         # Check Rule 6: Incomplete observations
-        completeness_raw = str(raw.get("observation_completeness", "complete")).lower().strip()
+        completeness_raw = str(raw.get("observation_completeness", "unknown")).lower().strip()
         if completeness_raw not in ("complete", "incomplete", "unknown"):
             completeness = "unknown"
         else:
@@ -320,9 +353,11 @@ def qualify_retail_data(
 
         if completeness == "incomplete":
             report.incomplete_observation_count += 1
+        elif completeness == "unknown":
+            report.unknown_completeness_count += 1
 
         # Check Rule 7 & 8: Availability status (confirmed stockout, partial, unknown)
-        avail_raw = str(raw.get("availability_status", "available")).lower().strip()
+        avail_raw = str(raw.get("availability_status", "unknown")).lower().strip()
         if avail_raw not in ("available", "partial_availability", "confirmed_stockout", "unknown"):
             avail = "unknown"
         else:
@@ -336,7 +371,11 @@ def qualify_retail_data(
             report.unknown_availability_days_count += 1
 
         # Check Rule 9: Product launch and discontinuation dates
-        lifecycle = str(raw.get("lifecycle_state", "active")).lower().strip()
+        lifecycle = str(raw.get("lifecycle_state", "unknown")).lower().strip()
+        if lifecycle not in ("launch", "active", "discontinued", "pre_launch", "unknown"):
+            lifecycle = "unknown"
+        if lifecycle == "unknown":
+            report.unknown_lifecycle_count += 1
         launch_date_val = raw.get("launch_date")
         discontinuation_date_val = raw.get("discontinuation_date")
 
@@ -357,7 +396,11 @@ def qualify_retail_data(
             continue
 
         # Check Rule 12: Data migration / assortment blackout periods
-        assortment_status = str(raw.get("assortment_status", "regular")).lower().strip()
+        assortment_status = str(raw.get("assortment_status", "unknown")).lower().strip()
+        if assortment_status not in ("regular", "migration", "phased_out", "blackout", "unknown"):
+            assortment_status = "unknown"
+        if assortment_status == "unknown":
+            report.unknown_assortment_count += 1
         in_migration_window = False
         if m_start and m_end and (m_start <= pdate <= m_end):
             in_migration_window = True
@@ -372,11 +415,27 @@ def qualify_retail_data(
             )
             continue
 
-        # Censoring determination:
-        # A record is censored if it was a confirmed stockout, partial availability, or incomplete observation
-        is_censored = (
+        censoring_raw = str(raw.get("demand_censoring_status", "unknown")).lower().strip()
+        if censoring_raw not in ("none", "suspected_stockout", "confirmed_stockout", "other", "unknown"):
+            censoring = "unknown"
+        else:
+            censoring = censoring_raw
+        if censoring == "unknown":
+            report.unknown_censoring_count += 1
+
+        # Preserve availability, completeness, and censoring as separate dimensions.
+        known_censored = (
             avail in ("confirmed_stockout", "partial_availability")
             or completeness == "incomplete"
+            or censoring in ("suspected_stockout", "confirmed_stockout", "other")
+        )
+        is_censored: bool | None = True if known_censored else (
+            False if censoring == "none" else None
+        )
+        demand_eligible = (
+            completeness == "complete"
+            and avail == "available"
+            and censoring == "none"
         )
 
         if avail == "confirmed_stockout" and exclude_confirmed_stockouts_from_valid_demand:
@@ -409,6 +468,8 @@ def qualify_retail_data(
             availability_status=avail,  # type: ignore[arg-type]
             observation_completeness=completeness,  # type: ignore[arg-type]
             is_censored=is_censored,
+            demand_eligible=demand_eligible,
+            demand_censoring_status=censoring,  # type: ignore[arg-type]
             promotion_flag=prom_flag,
             discount_depth=disc_depth,
             selling_price=price,
@@ -421,6 +482,9 @@ def qualify_retail_data(
         records_by_product[pkey].append((pdate, qualified_record))
 
     report.valid_records_count = len(valid_qualified_records)
+    report.demand_eligible_record_count = sum(
+        record.demand_eligible for record in valid_qualified_records
+    )
     report.total_unique_products = len(records_by_product)
 
     # 4. Product-level history span and Rule 3 & 10 validation
@@ -459,6 +523,13 @@ def qualify_retail_data(
         incompletes = sum(
             1 for _, r in p_records if r.observation_completeness == "incomplete"
         )
+        unknown_completeness = sum(
+            1 for _, r in p_records if r.observation_completeness == "unknown"
+        )
+        unknown_lifecycle = sum(1 for _, r in p_records if r.lifecycle_state == "unknown")
+        unknown_assortment = sum(1 for _, r in p_records if r.assortment_status == "unknown")
+        unknown_censoring = sum(1 for _, r in p_records if r.demand_censoring_status == "unknown")
+        demand_eligible_count = sum(1 for _, r in p_records if r.demand_eligible)
         total_units = sum(r.units_sold for _, r in p_records)
 
         # Rule 10: Seasonal model eligibility requires >= 26 weeks (182 days) of usable history
@@ -471,11 +542,16 @@ def qualify_retail_data(
                 f"History span ({span_days} days) is less than the required 26 weeks ({MIN_DAYS_SEASONAL_ELIGIBILITY} days)."
             )
 
-        if len(p_records) < (MIN_DAYS_SEASONAL_ELIGIBILITY // 2):
+        minimum_qualified_observations = MIN_DAYS_SEASONAL_ELIGIBILITY // 2
+        if demand_eligible_count < minimum_qualified_observations:
             is_eligible = False
             notes.append(
-                f"Recorded observations ({len(p_records)}) are insufficient (< {MIN_DAYS_SEASONAL_ELIGIBILITY // 2})."
+                f"Demand-qualified observations ({demand_eligible_count}) are insufficient (< {minimum_qualified_observations})."
             )
+
+        if unknown_lifecycle > 0 or unknown_assortment > 0:
+            is_eligible = False
+            notes.append("Product lifecycle or assortment status is unknown for part of the history.")
 
         if is_eligible:
             eligible_count += 1
@@ -488,16 +564,21 @@ def qualify_retail_data(
             last_date=last_d.isoformat(),
             history_span_days=span_days,
             valid_record_count=len(p_records),
+            demand_eligible_record_count=demand_eligible_count,
             total_units_sold=round(total_units, 4),
             confirmed_stockout_days=stockouts,
             partial_availability_days=partials,
             unknown_availability_days=unknowns,
             incomplete_observation_days=incompletes,
+            unknown_completeness_days=unknown_completeness,
+            unknown_lifecycle_days=unknown_lifecycle,
+            unknown_assortment_days=unknown_assortment,
+            unknown_censoring_days=unknown_censoring,
             missing_calendar_dates=missing_dates,
             missing_calendar_days_count=len(missing_dates),
             is_seasonally_eligible=is_eligible,
             eligibility_notes=notes,
-            lifecycle_state=p_records[-1][1].lifecycle_state or "active",
+            lifecycle_state=p_records[-1][1].lifecycle_state or "unknown",
         )
         product_summaries[pkey] = summary
 
@@ -519,8 +600,24 @@ def qualify_retail_data(
             f"Detected {report.confirmed_stockout_days_count} confirmed stockout days. Observed sales on these days must not be treated as unconstrained demand."
         )
 
+    # The qualification result can be serialized by callers, so never return the
+    # caller-supplied product key. Aliases are scoped to this result only.
+    product_aliases = {
+        product_key: f"product_{index + 1}"
+        for index, product_key in enumerate(sorted(records_by_product))
+    }
+    reportable_records = [
+        record.model_copy(update={"product_key": product_aliases[record.product_key]})
+        for record in valid_qualified_records
+    ]
+    reportable_summaries = {
+        product_aliases[product_key]: summary.model_copy(
+            update={"product_key": product_aliases[product_key]}
+        )
+        for product_key, summary in product_summaries.items()
+    }
     return RetailDataQualificationResult(
         report=report,
-        qualified_records=valid_qualified_records,
-        product_summaries=product_summaries,
+        qualified_records=reportable_records,
+        product_summaries=reportable_summaries,
     )
