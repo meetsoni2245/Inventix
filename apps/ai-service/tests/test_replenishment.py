@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import pytest
+
+@pytest.fixture(autouse=True)
+def set_jwt_secret(monkeypatch):
+    monkeypatch.setenv("AI_SERVICE_JWT_SECRET", "test_secret_which_is_long_enough_1234567890ABCD")
 from fastapi.testclient import TestClient
 
 from app.schemas.dataset import DemandObservation, ProductDemandSeries
@@ -342,7 +346,7 @@ def test_replenishment_fastapi_endpoints_are_contained() -> None:
 
     # 1. POST /replenishment with empty payload
     resp = client.post("/replenishment", json={"sales": []})
-    assert resp.status_code == 503
+    assert resp.status_code == 401
 
     # 2. POST /replenishment/recommend with valid data
     sales = _daily_sales(PRODUCT_A, [(f"2026-10-{i:02d}", 10) for i in range(1, 8)])
@@ -358,4 +362,4 @@ def test_replenishment_fastapi_endpoints_are_contained() -> None:
             ],
         },
     )
-    assert resp.status_code == 503
+    assert resp.status_code == 401

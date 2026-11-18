@@ -6,6 +6,12 @@ from decimal import Decimal
 
 import numpy as np
 import pytest
+
+@pytest.fixture(autouse=True)
+def set_jwt_secret(monkeypatch):
+    # Ensure a valid JWT secret for endpoint tests that require authentication.
+    monkeypatch.setenv("AI_SERVICE_JWT_SECRET", "test_secret_which_is_long_enough_1234567890ABCD")
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -206,11 +212,11 @@ def test_process_sales_endpoint_is_contained() -> None:
         },
     )
 
-    assert response.status_code == 503
+    assert response.status_code == 401
 
 
 def test_process_sales_endpoint_rejects_invalid_payload() -> None:
     client = TestClient(app)
     response = client.post("/sales/process", json={"sales": "not-a-list"})
 
-    assert response.status_code == 503
+    assert response.status_code == 401

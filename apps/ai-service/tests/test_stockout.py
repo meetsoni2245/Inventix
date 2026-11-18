@@ -14,6 +14,13 @@ from app.schemas.stockout import (
 )
 from app.services.stockout import detect_stockouts
 
+@pytest.fixture(autouse=True)
+def set_jwt_secret(monkeypatch):
+    monkeypatch.setenv(
+        "AI_SERVICE_JWT_SECRET",
+        "test_secret_which_is_long_enough_1234567890ABCD",
+    )
+
 PRODUCT_A = "11111111-1111-1111-1111-111111111111"
 PRODUCT_B = "22222222-2222-2222-2222-222222222222"
 
@@ -403,7 +410,7 @@ def test_stockout_fastapi_endpoints_are_contained() -> None:
 
     # 1. POST /stockout with empty payload
     resp = client.post("/stockout", json={"sales": [], "stockEvents": []})
-    assert resp.status_code == 503
+    assert resp.status_code == 401
 
     # 2. POST /stockout/detect with valid data
     sales = _daily_sales(PRODUCT_A, [("2026-05-01", 10), ("2026-05-05", 10)])
@@ -419,11 +426,11 @@ def test_stockout_fastapi_endpoints_are_contained() -> None:
         "/stockout/detect",
         json={"sales": sales, "stockEvents": events, "baselineWindowDays": 7},
     )
-    assert resp.status_code == 503
+    assert resp.status_code == 401
 
-    # 3. Validation error on invalid baselineWindowDays
+    # 3. Unauthenticated request with invalid baselineWindowDays
     resp_err = client.post("/stockout", json={"baselineWindowDays": 0})
-    assert resp_err.status_code == 503
+    assert resp_err.status_code == 401
 
 
 def test_current_snapshot_without_asofdate_does_not_assert_historical_stockout() -> None:
