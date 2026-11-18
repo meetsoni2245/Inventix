@@ -206,6 +206,101 @@ def test_walk_forward_marks_metric_overflow_as_failed(monkeypatch):
     assert result.models["moving_average"].mae is None
 
 
+@pytest.mark.parametrize("output_count", [0, 1], ids=["empty", "partial"])
+def test_walk_forward_missing_prediction_coverage_fails_candidate(monkeypatch, output_count):
+    from app.services.forecasting import evaluation
+    from app.schemas.forecasting import DailyForecastPoint
+
+    def incomplete(model_name, train_series, horizon_days, **kwargs):
+        start = pd.Timestamp(train_series.lastObservedDate)
+        return [DailyForecastPoint(
+            date=(start + pd.Timedelta(days=i + 1)).strftime("%Y-%m-%d"),
+            predictedQuantity=0, predictedQuantityFloat=0.0,
+        ) for i in range(output_count)]
+
+    monkeypatch.setattr(evaluation, "_dispatch_model_prediction", incomplete)
+    start = pd.Timestamp("2026-01-01")
+    series = _make_series([((start + pd.Timedelta(days=i)).strftime("%Y-%m-%d"), 1) for i in range(14)])
+    result = evaluate_models_walk_forward(
+        series, eval_horizon_days=7, num_folds=1, candidate_models=("moving_average",)
+    )
+    assert result.models["moving_average"].status == "failed"
+    assert result.models["moving_average"].mae is None
+
+
+def test_walk_forward_accepts_explicit_zero_predictions(monkeypatch):
+    from app.services.forecasting import evaluation
+    from app.schemas.forecasting import DailyForecastPoint
+
+    def zero_predictions(model_name, train_series, horizon_days, **kwargs):
+        start = pd.Timestamp(train_series.lastObservedDate)
+        return [DailyForecastPoint(
+            date=(start + pd.Timedelta(days=i + 1)).strftime("%Y-%m-%d"),
+            predictedQuantity=0, predictedQuantityFloat=0.0,
+        ) for i in range(horizon_days)]
+
+    monkeypatch.setattr(evaluation, "_dispatch_model_prediction", zero_predictions)
+    start = pd.Timestamp("2026-01-01")
+    series = _make_series([((start + pd.Timedelta(days=i)).strftime("%Y-%m-%d"), 0) for i in range(14)])
+    result = evaluate_models_walk_forward(
+        series, eval_horizon_days=7, num_folds=1, candidate_models=("moving_average",)
+    )
+    assert result.models["moving_average"].status == "evaluated"
+
+
+def test_walk_forward_does_not_require_prediction_for_censored_date(monkeypatch):
+    from app.services.forecasting import evaluation
+    from app.schemas.forecasting import DailyForecastPoint
+
+    start = pd.Timestamp("2026-01-01")
+    series = _make_series([((start + pd.Timedelta(days=i)).strftime("%Y-%m-%d"), 1) for i in range(14)])
+    censored_day = "2026-01-13"
+    scorable_day = "2026-01-14"
+    monkeypatch.setattr(evaluation, "_dispatch_model_prediction", lambda **kwargs: [
+        DailyForecastPoint(date=scorable_day, predictedQuantity=0, predictedQuantityFloat=0.0)
+    ])
+
+    result = evaluate_models_walk_forward(
+        series,
+        candidate_models=("moving_average",),
+        eval_horizon_days=2,
+        num_folds=1,
+        stockout_periods=[StockoutPeriod(
+            startDate=censored_day,
+            endDate=censored_day,
+            durationDays=1,
+            classification="confirmed_stockout",
+            confidence=1.0,
+            evidence=["confirmed test fixture"],
+        )],
+    )
+
+    candidate = result.models["moving_average"]
+    assert candidate.status == "evaluated"
+    assert candidate.evaluatedObservations == 1
+    assert candidate.folds[0].evaluatedObservations == 1
+
+
+@pytest.mark.parametrize("prediction_dates", [
+    ["2026-01-14", "2026-01-14"],
+    ["2026-01-12", "2026-01-14"],
+], ids=["duplicate", "outside-validation-window"])
+def test_walk_forward_rejects_duplicate_or_out_of_window_prediction_dates(monkeypatch, prediction_dates):
+    from app.services.forecasting import evaluation
+    from app.schemas.forecasting import DailyForecastPoint
+
+    start = pd.Timestamp("2026-01-01")
+    series = _make_series([((start + pd.Timedelta(days=i)).strftime("%Y-%m-%d"), 1) for i in range(14)])
+    monkeypatch.setattr(evaluation, "_dispatch_model_prediction", lambda **kwargs: [
+        DailyForecastPoint(date=day, predictedQuantity=1, predictedQuantityFloat=1.0)
+        for day in prediction_dates
+    ])
+    result = evaluate_models_walk_forward(
+        series, candidate_models=("moving_average",), eval_horizon_days=2, num_folds=1
+    )
+    assert result.models["moving_average"].status == "failed"
+
+
 @pytest.mark.parametrize(
     ("actuals", "predictions", "message"),
     [
@@ -218,6 +313,23 @@ def test_walk_forward_marks_metric_overflow_as_failed(monkeypatch):
 def test_metric_primitives_reject_nonfinite_or_negative_demand(actuals, predictions, message):
     with pytest.raises(ValueError, match=message):
         compute_evaluation_metrics(actuals, predictions)
+
+
+@pytest.mark.parametrize("field_value", [True, False])
+def test_dataset_integer_metadata_rejects_booleans(field_value):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        DemandObservation(date="2026-01-01", observedQuantity=field_value, saleCount=1)
+
+
+def test_dataset_metadata_must_match_observations():
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError, match="observationCount"):
+        ProductDemandSeries(
+            productId=PRODUCT_A, firstObservedDate="2026-01-01", lastObservedDate="2026-01-01",
+            historySpanDays=1, observationCount=2, totalObservedQuantity=5, missingDates=[],
+            observations=[DemandObservation(date="2026-01-01", observedQuantity=5, saleCount=1)],
+        )
 
 
 # ---------------------------------------------------------------------------

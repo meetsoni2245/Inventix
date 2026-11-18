@@ -13,7 +13,7 @@ Strictly adheres to Task 3 requirements:
 
 from datetime import date as CalendarDate
 from typing import Any, Literal
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, field_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, StrictInt, field_validator
 
 from app.schemas.dataset import PreparedDemandDataset
 
@@ -28,7 +28,7 @@ class ObservationEvidence(BaseModel):
     completeness: Literal["complete", "incomplete", "unknown"]
     availability: Literal["available", "partial_availability", "confirmed_stockout", "unknown"]
     demandCensoring: Literal["none", "suspected_stockout", "confirmed_stockout", "other", "unknown"]
-    unitsSold: int = Field(ge=0)
+    unitsSold: StrictInt = Field(ge=0)
 
     @field_validator("businessDate")
     @classmethod
@@ -240,13 +240,13 @@ class ForecastRequest(BaseModel):
             "They are partial movement signals and do not prove historical availability."
         ),
     )
-    forecastHorizonDays: int = Field(
+    forecastHorizonDays: StrictInt = Field(
         default=7,
         ge=1,
         le=365,
         description="Number of future UTC calendar days to forecast. Default is 7 days.",
     )
-    windowDays: int = Field(
+    windowDays: StrictInt = Field(
         default=7,
         ge=1,
         le=365,
@@ -270,7 +270,7 @@ class ForecastRequest(BaseModel):
         default=True,
         description="Whether to perform chronological holdout evaluation against naive baseline.",
     )
-    evalHorizonDays: int = Field(
+    evalHorizonDays: StrictInt = Field(
         default=7,
         ge=1,
         le=90,

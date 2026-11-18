@@ -438,7 +438,7 @@ def _calculate_moving_average_from_observations(
         rate = total_quantity / obs_count
 
     if not math.isfinite(rate) or rate < 0.0:
-        return 0.0
+        raise ValueError("Forecast demand rate is not finite and non-negative")
     return float(rate)
 
 
@@ -449,7 +449,9 @@ def _generate_future_forecast_points(
 ) -> list[DailyForecastPoint]:
     """Generate daily forecast points starting on the day following last_observed_date."""
     base_ts = pd.Timestamp(last_observed_date)
-    finite_rate = max(0.0, float(daily_rate)) if math.isfinite(daily_rate) else 0.0
+    if not math.isfinite(daily_rate) or daily_rate < 0:
+        raise ValueError("Forecast demand rate is not finite and non-negative")
+    finite_rate = float(daily_rate)
     rounded_quantity = max(0, int(round(finite_rate)))
     exact_rate = round(finite_rate, 4)
 

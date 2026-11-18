@@ -487,3 +487,9 @@ def test_duplicate_stock_events_are_deduplicated() -> None:
     # Evidence must mention the event only once
     matching_evidence = [ev for ev in period.evidence if "dup-evt-1" in ev]
     assert len(matching_evidence) == 1
+
+
+def test_malformed_stock_event_evidence_is_not_silently_skipped():
+    import pytest
+    with pytest.raises(ValueError, match="Malformed stock event evidence"):
+        detect_stockouts([], stock_events=[{"productId": PRODUCT_A, "eventType": "STOCK_IN", "quantity": True}])

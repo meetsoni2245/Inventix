@@ -265,7 +265,9 @@ class RandomForestDemandModel:
             pred_raw = self._model.predict(feature_vector)[0]
 
             # Guarantee finite, non-negative prediction
-            finite_val = max(0.0, float(pred_raw)) if math.isfinite(pred_raw) else 0.0
+            if not math.isfinite(pred_raw):
+                raise ValueError("Random forest model produced a non-finite prediction")
+            finite_val = max(0.0, float(pred_raw))
             exact_rate = round(finite_val, 4)
             rounded_qty = max(0, int(round(finite_val)))
 

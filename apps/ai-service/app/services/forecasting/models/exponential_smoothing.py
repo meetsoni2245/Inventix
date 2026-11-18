@@ -136,7 +136,9 @@ class SimpleExponentialSmoothingModel:
             y_t = float(quantities[i])
             level = self.alpha * y_t + (1.0 - self.alpha) * level
 
-        self.final_level = max(0.0, float(level)) if math.isfinite(level) else 0.0
+        if not math.isfinite(level):
+            raise ValueError("Exponential smoothing fit produced a non-finite level")
+        self.final_level = max(0.0, float(level))
 
         if len(valid_indices) < 3:
             self._status = "limited_history"
@@ -155,7 +157,9 @@ class SimpleExponentialSmoothingModel:
             return []
 
         base_ts = pd.Timestamp(self._last_observed_date)
-        finite_level = max(0.0, float(self.final_level)) if math.isfinite(self.final_level) else 0.0
+        if not math.isfinite(self.final_level):
+            raise ValueError("Exponential smoothing model has a non-finite fitted level")
+        finite_level = max(0.0, float(self.final_level))
         exact_rate = round(finite_level, 4)
         rounded_qty = max(0, int(round(finite_level)))
 
@@ -277,8 +281,10 @@ class HoltLinearTrendModel:
             level = self.alpha * y_t + (1.0 - self.alpha) * (prev_level + trend)
             trend = self.beta * (level - prev_level) + (1.0 - self.beta) * trend
 
-        self.final_level = float(level) if math.isfinite(level) else 0.0
-        self.final_trend = float(trend) if math.isfinite(trend) else 0.0
+        if not math.isfinite(level) or not math.isfinite(trend):
+            raise ValueError("Holt fit produced non-finite fitted state")
+        self.final_level = float(level)
+        self.final_trend = float(trend)
 
         if len(valid_indices) < 4:
             self._status = "limited_history"
@@ -303,8 +309,9 @@ class HoltLinearTrendModel:
             future_ts = base_ts + pd.Timedelta(days=h)
             raw_val = self.final_level + h * self.final_trend
 
-            # Clamp negative values (e.g. downward trend) and non-finite numbers to 0.0
-            finite_val = max(0.0, float(raw_val)) if math.isfinite(raw_val) else 0.0
+            if not math.isfinite(raw_val):
+                raise ValueError("Holt model produced a non-finite prediction")
+            finite_val = max(0.0, float(raw_val))
             exact_rate = round(finite_val, 4)
             rounded_qty = max(0, int(round(finite_val)))
 

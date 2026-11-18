@@ -189,7 +189,7 @@ def evaluate_models_walk_forward(
     censor_suspected_stockouts: bool = False,
     product_id: str | None = None,
     sanitize_exception_reasons: bool = False,
-    require_complete_predictions: bool = False,
+    require_complete_predictions: bool = True,
 ) -> WalkForwardEvaluationResult:
     """Run chronological walk-forward rolling-origin evaluation across candidate models.
 
@@ -341,7 +341,7 @@ def _evaluate_single_candidate(
     censor_suspected_stockouts: bool,
     fold_training_data: dict[int, tuple[ProductDemandSeries, int]] | None = None,
     sanitize_exception_reasons: bool = False,
-    require_complete_predictions: bool = False,
+    require_complete_predictions: bool = True,
 ) -> CandidateModelEvaluation:
     """Evaluate one model across all fold splits."""
     fold_metrics_list: list[FoldEvaluationMetrics] = []
@@ -424,6 +424,30 @@ def _evaluate_single_candidate(
         fold_notes: list[str] = []
 
         pred_by_date = {p.date: p.predictedQuantityFloat for p in predictions}
+        validation_date_set = set(val_dates)
+        required_prediction_dates = {
+            day
+            for day, actual in zip(val_dates, raw_actuals)
+            if day not in stockout_dates
+            and not (pd.isna(actual) and missing_date_policy == "exclude")
+        }
+        if require_complete_predictions and (
+            len(pred_by_date) != len(predictions)
+            or not required_prediction_dates.issubset(pred_by_date)
+            or not set(pred_by_date).issubset(validation_date_set)
+        ):
+            return CandidateModelEvaluation(
+                modelName=model_name,
+                status="failed",
+                foldCount=len(fold_metrics_list),
+                mae=None,
+                rmse=None,
+                wape=None,
+                evaluatedObservations=total_eval_count,
+                actualDemandSum=total_actual_sum,
+                folds=fold_metrics_list,
+                reason="Candidate omitted or returned an invalid prediction; coverage was incomplete, duplicated, or outside the validation window.",
+            )
 
         for d_str, y_val in zip(val_dates, raw_actuals):
             # Under stockout censoring, confirmed stockout days in validation are omitted
@@ -442,9 +466,16 @@ def _evaluate_single_candidate(
                 y_actual = float(y_val)
 
             y_hat = pred_by_date.get(d_str)
-            if require_complete_predictions and (
-                y_hat is None or not math.isfinite(float(y_hat)) or float(y_hat) < 0
-            ):
+            try:
+                valid_prediction = (
+                    y_hat is not None
+                    and math.isfinite(float(y_hat))
+                    and not isinstance(y_hat, bool)
+                    and float(y_hat) >= 0
+                )
+            except (TypeError, ValueError, OverflowError):
+                valid_prediction = False
+            if require_complete_predictions and not valid_prediction:
                 return CandidateModelEvaluation(
                     modelName=model_name,
                     status="failed",
@@ -457,6 +488,8 @@ def _evaluate_single_candidate(
                     folds=fold_metrics_list,
                     reason="Candidate omitted or returned an invalid prediction for an eligible tuning date.",
                 )
+            # Missing values are only permissible for explicit legacy callers that
+            # opted out of complete coverage. Production evaluation always fails closed.
             y_hat = float(y_hat) if y_hat is not None else 0.0
             fold_actuals.append(y_actual)
             fold_predictions.append(y_hat)

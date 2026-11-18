@@ -9,6 +9,7 @@ re‑implemented.
 from __future__ import annotations
 
 import pytest
+import pandas as pd
 from typing import List
 
 from app.schemas.dataset import DemandObservation, ProductDemandSeries
@@ -24,14 +25,24 @@ def make_series(product_id: str, dates: List[str], quantities: List[int]) -> Pro
         DemandObservation(date=d, observedQuantity=q, saleCount=1)
         for d, q in zip(dates, quantities)
     ]
+    actual_dates = [observation.date for observation in observations]
+    if actual_dates:
+        first_date, last_date = actual_dates[0], actual_dates[-1]
+        calendar = pd.date_range(start=first_date, end=last_date, freq="D").strftime("%Y-%m-%d")
+        missing_dates = [day for day in calendar if day not in set(actual_dates)]
+        span_days = len(calendar)
+    else:
+        first_date = last_date = None
+        missing_dates = []
+        span_days = 0
     return ProductDemandSeries(
         productId=product_id,
-        firstObservedDate=dates[0] if dates else None,
-        lastObservedDate=dates[-1] if dates else None,
-        historySpanDays=len(dates),
+        firstObservedDate=first_date,
+        lastObservedDate=last_date,
+        historySpanDays=span_days,
         observationCount=len(observations),
         totalObservedQuantity=sum(quantities),
-        missingDates=[],
+        missingDates=missing_dates,
         observations=observations,
     )
 

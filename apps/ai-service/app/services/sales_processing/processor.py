@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+import math
+from numbers import Integral, Real
 from typing import Any, Mapping, Sequence
 
 import pandas as pd
@@ -17,6 +20,9 @@ SALES_COLUMNS: tuple[str, ...] = (
     "soldAt",
     "createdAt",
 )
+# Existing Drizzle/PostgreSQL `integer` columns are signed 32-bit values.
+MAX_SUPPORTED_SALES_INTEGER = 2_147_483_647
+MIN_SUPPORTED_SALES_INTEGER = -2_147_483_648
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,10 @@ def process_sales_records(
         rows.append({column: record.get(column) for column in SALES_COLUMNS})
 
     df = pd.DataFrame(rows, columns=list(SALES_COLUMNS))
+    # Pandas otherwise promotes integer columns containing nulls to float64,
+    # which rounds values above 2**53 before validation can preserve them.
+    for column in ("quantity", "unitPriceInCents", "totalPriceInCents"):
+        df[column] = pd.Series([row.get(column) for row in rows], dtype="object")
     before_invalid = len(df)
     df = _drop_unusable_rows(df)
     dropped_invalid_count = before_invalid - len(df)
@@ -129,8 +139,8 @@ def _drop_unusable_rows(df: pd.DataFrame) -> pd.DataFrame:
     cleaned["soldAt"] = sold_at.loc[usable]
     cleaned["id"] = cleaned["id"].map(_normalize_optional_string)
     cleaned["createdAt"] = pd.to_datetime(cleaned["createdAt"], errors="coerce", format="mixed")
-    cleaned["unitPriceInCents"] = cleaned["unitPriceInCents"].map(_normalize_optional_int)
-    cleaned["totalPriceInCents"] = cleaned["totalPriceInCents"].map(_normalize_optional_int)
+    cleaned["unitPriceInCents"] = cleaned["unitPriceInCents"].map(_normalize_optional_int).astype("object")
+    cleaned["totalPriceInCents"] = cleaned["totalPriceInCents"].map(_normalize_optional_int).astype("object")
     return cleaned.reset_index(drop=True)
 
 
@@ -155,14 +165,8 @@ def _normalize_quantity(value: Any) -> int | None:
     """Quantity must be a whole number >= 1, matching backend create-sale rules."""
     if isinstance(value, bool) or value is None:
         return None
-    numeric = pd.to_numeric(value, errors="coerce")
-    if pd.isna(numeric):
-        return None
-    as_float = float(numeric)
-    if not as_float.is_integer():
-        return None
-    quantity = int(as_float)
-    if quantity < 1:
+    quantity = _exact_supported_integer(value)
+    if quantity is None or quantity < 1:
         return None
     return quantity
 
@@ -170,13 +174,36 @@ def _normalize_quantity(value: Any) -> int | None:
 def _normalize_optional_int(value: Any) -> int | None:
     if isinstance(value, bool) or value is None:
         return None
-    numeric = pd.to_numeric(value, errors="coerce")
-    if pd.isna(numeric):
+    return _exact_supported_integer(value)
+
+
+def _exact_supported_integer(value: Any) -> int | None:
+    """Parse integer-like inputs exactly within the existing PostgreSQL integer range."""
+    try:
+        if isinstance(value, Integral):
+            parsed = value
+        elif isinstance(value, Real):
+            numeric = float(value)
+            if not math.isfinite(numeric) or not numeric.is_integer():
+                return None
+            parsed = int(numeric)
+        elif isinstance(value, Decimal):
+            if not value.is_finite() or value != value.to_integral_value():
+                return None
+            parsed = int(value)
+        elif isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            decimal_value = Decimal(text)
+            if not decimal_value.is_finite() or decimal_value != decimal_value.to_integral_value():
+                return None
+            parsed = int(decimal_value)
+        else:
+            return None
+    except (ValueError, TypeError, OverflowError, InvalidOperation):
         return None
-    as_float = float(numeric)
-    if not as_float.is_integer():
-        return None
-    return int(as_float)
+    return parsed if MIN_SUPPORTED_SALES_INTEGER <= parsed <= MAX_SUPPORTED_SALES_INTEGER else None
 
 
 def _optional_string(value: Any) -> str | None:
