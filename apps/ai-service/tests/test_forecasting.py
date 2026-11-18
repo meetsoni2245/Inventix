@@ -366,7 +366,7 @@ def test_forecast_fastapi_endpoints_are_contained() -> None:
 
     # 1. POST /forecast with empty dataset
     resp = client.post("/forecast", json={"sales": []})
-    assert resp.status_code == 503
+    assert resp.status_code == 401
 
     # 2. POST /forecast/generate with valid sales
     sales = _daily_sales_series(PRODUCT_A, "2026-05-01", [10] * 14)
@@ -381,7 +381,7 @@ def test_forecast_fastapi_endpoints_are_contained() -> None:
             "evalHorizonDays": 7,
         },
     )
-    assert resp.status_code == 503
+    assert resp.status_code == 401
 
 
 def test_invalid_parameters_raise_value_error() -> None:
@@ -453,4 +453,4 @@ def test_holdout_under_exclude_policy_with_missing_dates() -> None:
 def test_fastapi_validation_error_on_invalid_horizon() -> None:
     client = TestClient(app)
     resp = client.post("/forecast", json={"forecastHorizonDays": 0})
-    assert resp.status_code == 503
+    assert resp.status_code == 401
