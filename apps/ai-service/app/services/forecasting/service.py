@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
@@ -83,6 +84,7 @@ def forecast_demand(
     run_evaluation: bool = True,
     eval_horizon_days: int = DEFAULT_EVAL_HORIZON_DAYS,
     min_train_days: int = DEFAULT_MIN_TRAIN_DAYS,
+    forecast_run_id: str | None = None,
 ) -> DemandForecastResponse:
     """Generate per-product demand forecasts and chronological baseline evaluation.
 
@@ -109,12 +111,14 @@ def forecast_demand(
     min_train_days : int
         Minimum training span in calendar days required for holdout evaluation (default: 7).
     """
+    forecast_run_id = forecast_run_id or str(uuid4())
     _validate_parameters(forecast_horizon_days, window_days, eval_horizon_days, min_train_days)
 
     dataset = _ensure_prepared_dataset(data)
 
     if dataset.productCount == 0:
         return DemandForecastResponse(
+            forecast_run_id=forecast_run_id,
             timezone="UTC",
             dateGrain="calendar-day",
             productCount=0,
@@ -135,10 +139,12 @@ def forecast_demand(
             run_evaluation=run_evaluation,
             eval_horizon_days=eval_horizon_days,
             min_train_days=min_train_days,
+            forecast_run_id=forecast_run_id,
         )
         product_forecasts.append(forecast)
 
     return DemandForecastResponse(
+        forecast_run_id=forecast_run_id,
         timezone="UTC",
         dateGrain="calendar-day",
         productCount=len(product_forecasts),
@@ -159,14 +165,17 @@ def forecast_product(
     run_evaluation: bool = True,
     eval_horizon_days: int = DEFAULT_EVAL_HORIZON_DAYS,
     min_train_days: int = DEFAULT_MIN_TRAIN_DAYS,
+    forecast_run_id: str | None = None,
 ) -> ProductForecast:
     """Generate a demand forecast for an individual product series."""
+    forecast_run_id = forecast_run_id or str(uuid4())
     missing_dates_count = len(series.missingDates)
     product_notes: list[str] = []
 
     # Handle insufficient history (zero observations)
     if series.observationCount == 0 or not series.firstObservedDate or not series.lastObservedDate:
         return ProductForecast(
+            forecast_run_id=forecast_run_id,
             productId=series.productId,
             status="insufficient_history",
             modelName="moving_average",
@@ -179,6 +188,7 @@ def forecast_product(
             lastObservedDate=series.lastObservedDate,
             predictions=[],
             evaluation=ModelEvaluationComparison(
+                forecast_run_id=forecast_run_id,
                 status="insufficient_history",
                 evaluated=False,
                 reason="No sales observations available to generate a forecast or evaluation.",
@@ -217,6 +227,10 @@ def forecast_product(
         horizon_days=forecast_horizon_days,
         daily_rate=ads,
     )
+    predictions = [
+        point.model_copy(update={"forecast_run_id": forecast_run_id})
+        for point in predictions
+    ]
 
     # Chronological holdout evaluation
     evaluation: ModelEvaluationComparison | None = None
@@ -227,6 +241,7 @@ def forecast_product(
             eval_horizon_days=eval_horizon_days,
             min_train_days=min_train_days,
             missing_date_policy=missing_date_policy,
+            forecast_run_id=forecast_run_id,
         )
 
     product_notes.append(
@@ -239,6 +254,7 @@ def forecast_product(
     )
 
     return ProductForecast(
+        forecast_run_id=forecast_run_id,
         productId=series.productId,
         status=status,
         modelName="moving_average",
@@ -262,6 +278,7 @@ def evaluate_product_chronological(
     eval_horizon_days: int = DEFAULT_EVAL_HORIZON_DAYS,
     min_train_days: int = DEFAULT_MIN_TRAIN_DAYS,
     missing_date_policy: Literal["impute_zero", "exclude"] = DEFAULT_MISSING_DATE_POLICY,
+    forecast_run_id: str | None = None,
 ) -> ModelEvaluationComparison:
     """Evaluate moving average against last-observation-naive baseline chronologically.
 
@@ -273,6 +290,7 @@ def evaluate_product_chronological(
     """
     if series.observationCount == 0 or not series.firstObservedDate or not series.lastObservedDate:
         return ModelEvaluationComparison(
+            forecast_run_id=forecast_run_id,
             status="insufficient_history",
             evaluated=False,
             reason="No sales observations available for chronological evaluation.",
@@ -285,6 +303,7 @@ def evaluate_product_chronological(
 
     if total_span_days < required_span_days:
         return ModelEvaluationComparison(
+            forecast_run_id=forecast_run_id,
             status="insufficient_history",
             evaluated=False,
             reason=(
@@ -305,6 +324,7 @@ def evaluate_product_chronological(
     train_observations = [obs for obs in series.observations if obs.date <= train_end_str]
     if not train_observations:
         return ModelEvaluationComparison(
+            forecast_run_id=forecast_run_id,
             status="insufficient_history",
             evaluated=False,
             reason="No sales observations exist in the chronological training period.",
@@ -346,6 +366,7 @@ def evaluate_product_chronological(
 
     if not actual_values:
         return ModelEvaluationComparison(
+            forecast_run_id=forecast_run_id,
             status="no_holdout_observations",
             evaluated=False,
             reason="No observed sales dates exist in the holdout window under 'exclude' policy.",
@@ -364,6 +385,8 @@ def evaluate_product_chronological(
         prediction=baseline_predicted_rate,
         holdout_days=eval_horizon_days,
     )
+    model_metrics = model_metrics.model_copy(update={"forecast_run_id": forecast_run_id})
+    baseline_metrics = baseline_metrics.model_copy(update={"forecast_run_id": forecast_run_id})
 
     # 5. Compare models
     mae_improvement = round(baseline_metrics.mae - model_metrics.mae, 4)
@@ -375,6 +398,7 @@ def evaluate_product_chronological(
         better_model = "tie"
 
     return ModelEvaluationComparison(
+        forecast_run_id=forecast_run_id,
         status="evaluated",
         evaluated=True,
         reason=None,

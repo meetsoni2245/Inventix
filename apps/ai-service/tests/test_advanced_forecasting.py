@@ -356,7 +356,17 @@ def test_deterministic_repeatability():
     series = make_series("prod-11", dates, quantities)
     first = forecast_product_advanced(series, horizon=3)
     second = forecast_product_advanced(series, horizon=3)
-    assert first == second
+    assert first.forecast_run_id != second.forecast_run_id
+    assert first.status == second.status
+    assert first.champion_model == second.champion_model
+    assert first.aggregate_metrics == second.aggregate_metrics
+    assert [
+        (point.date, point.predictedQuantity, point.predictedQuantityFloat)
+        for point in first.predictions
+    ] == [
+        (point.date, point.predictedQuantity, point.predictedQuantityFloat)
+        for point in second.predictions
+    ]
 
 # 1️⃣2️⃣ Model‑failure isolation (random_forest forced to fail)
 def test_random_forest_failure_isolation(monkeypatch):

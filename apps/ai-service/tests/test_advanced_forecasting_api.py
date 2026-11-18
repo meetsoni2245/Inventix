@@ -102,7 +102,10 @@ def test_active_forecast_paths_invoke_advanced_service_and_preserve_contract(mon
         assert all(point["predictedQuantityFloat"] >= 0 for point in forecast["predictions"])
 
     assert len(calls) == 2
-    assert calls[0][1] == {
+    assert calls[0][1]["forecast_run_id"]
+    assert calls[1][1]["forecast_run_id"]
+    assert calls[0][1]["forecast_run_id"] != calls[1][1]["forecast_run_id"]
+    assert {key: value for key, value in calls[0][1].items() if key != "forecast_run_id"} == {
         "horizon": 3, "eval_horizon_days": 2, "window_days": 4,
         "missing_date_policy": "exclude",
     }

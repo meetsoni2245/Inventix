@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import copy
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
@@ -55,6 +55,7 @@ class FoldEvaluationMetrics:
     foldNotes: list[str] = field(default_factory=list)
     absoluteErrorSum: float | None = None
     squaredErrorSum: float | None = None
+    forecast_run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,7 @@ class CandidateModelEvaluation:
     absoluteErrorSum: float | None = None
     squaredErrorSum: float | None = None
     predictedDemandSum: float = 0.0
+    forecast_run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,7 @@ class WalkForwardEvaluationResult:
     evaluationWindows: list[dict[str, str]]
     models: dict[str, CandidateModelEvaluation]
     notes: list[str]
+    forecast_run_id: str | None = None
 
     def get_model(self, model_name: str) -> CandidateModelEvaluation | None:
         return self.models.get(model_name)
@@ -190,6 +193,7 @@ def evaluate_models_walk_forward(
     product_id: str | None = None,
     sanitize_exception_reasons: bool = False,
     require_complete_predictions: bool = True,
+    forecast_run_id: str | None = None,
 ) -> WalkForwardEvaluationResult:
     """Run chronological walk-forward rolling-origin evaluation across candidate models.
 
@@ -225,7 +229,7 @@ def evaluate_models_walk_forward(
     notes: list[str] = []
 
     if reg_df.empty:
-        return _empty_evaluation_result(resolved_pid, eval_horizon_days, num_folds, candidate_models, "No sales data available.")
+        return _empty_evaluation_result(resolved_pid, eval_horizon_days, num_folds, candidate_models, "No sales data available.", forecast_run_id)
 
     total_span_days = len(reg_df)
 
@@ -239,7 +243,7 @@ def evaluate_models_walk_forward(
             f"Historical span ({total_span_days} days) is less than minimum required "
             f"({min_required_span} days = {min_train_days} train + {eval_horizon_days} validation)."
         )
-        return _empty_evaluation_result(resolved_pid, eval_horizon_days, num_folds, candidate_models, reason)
+        return _empty_evaluation_result(resolved_pid, eval_horizon_days, num_folds, candidate_models, reason, forecast_run_id)
 
     actual_folds_count = min(num_folds, max_possible_folds)
 
@@ -300,8 +304,11 @@ def evaluate_models_walk_forward(
             fold_training_data=fold_training_data,
             sanitize_exception_reasons=sanitize_exception_reasons,
             require_complete_predictions=require_complete_predictions,
+            forecast_run_id=forecast_run_id,
         )
-        model_evaluations[model_name] = model_eval
+        model_evaluations[model_name] = replace(
+            model_eval, forecast_run_id=forecast_run_id
+        )
 
     eval_window_summaries = [
         {
@@ -321,6 +328,7 @@ def evaluate_models_walk_forward(
         evaluationWindows=eval_window_summaries,
         models=model_evaluations,
         notes=notes,
+        forecast_run_id=forecast_run_id,
     )
 
 
@@ -342,6 +350,7 @@ def _evaluate_single_candidate(
     fold_training_data: dict[int, tuple[ProductDemandSeries, int]] | None = None,
     sanitize_exception_reasons: bool = False,
     require_complete_predictions: bool = True,
+    forecast_run_id: str | None = None,
 ) -> CandidateModelEvaluation:
     """Evaluate one model across all fold splits."""
     fold_metrics_list: list[FoldEvaluationMetrics] = []
@@ -399,6 +408,7 @@ def _evaluate_single_candidate(
                 missing_date_policy=missing_date_policy,
                 censor_confirmed_stockouts=censor_confirmed_stockouts,
                 censor_suspected_stockouts=censor_suspected_stockouts,
+                forecast_run_id=forecast_run_id,
             )
         except Exception as exc:
             return CandidateModelEvaluation(
@@ -528,6 +538,7 @@ def _evaluate_single_candidate(
                 foldNotes=fold_notes,
                 absoluteErrorSum=fold_abs_sum,
                 squaredErrorSum=fold_sq_sum,
+                forecast_run_id=forecast_run_id,
             )
         )
 
@@ -602,6 +613,7 @@ def _dispatch_model_prediction(
     missing_date_policy: Literal["impute_zero", "exclude"],
     censor_confirmed_stockouts: bool,
     censor_suspected_stockouts: bool,
+    forecast_run_id: str | None = None,
 ) -> list[Any]:
     """Execute forecast for a given candidate model on the training slice."""
     if model_name == "moving_average":
@@ -611,6 +623,7 @@ def _dispatch_model_prediction(
             window_days=window_days,
             missing_date_policy=missing_date_policy,
             run_evaluation=False,
+            forecast_run_id=forecast_run_id,
         )
         return resp.forecasts[0].predictions if resp.forecasts else []
 
@@ -775,6 +788,7 @@ def _empty_evaluation_result(
     requested_folds: int,
     candidate_models: Sequence[str],
     reason: str,
+    forecast_run_id: str | None = None,
 ) -> WalkForwardEvaluationResult:
     """Build an empty WalkForwardEvaluationResult when history is insufficient."""
     model_evals = {
@@ -789,6 +803,7 @@ def _empty_evaluation_result(
             actualDemandSum=0.0,
             folds=[],
             reason=reason,
+            forecast_run_id=forecast_run_id,
         )
         for name in candidate_models
     }
@@ -800,6 +815,7 @@ def _empty_evaluation_result(
         evaluationWindows=[],
         models=model_evals,
         notes=[reason],
+        forecast_run_id=forecast_run_id,
     )
 
 
