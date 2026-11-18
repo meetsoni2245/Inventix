@@ -110,13 +110,22 @@ def _apply_observation_evidence(
     excluded_unqualified_days = 0
     zero_evidence_excluded_for_raw_sales = 0
     evidence_excluded_for_unqualifiable_sales = 0
+    notes = list(dataset.notes)
     for series in dataset.products:
         observed_by_date = {row.date: row for row in series.observations}
+        exclusion_reasons: dict[str, int] = {
+            "missing_completeness_evidence": 0,
+            "incomplete_sales_feed": 0,
+            "inventory_unavailable": 0,
+            "demand_censoring": 0,
+            "duplicate_or_ambiguous_sale_identity": 0,
+        }
         qualified_by_date = {}
         for day, row in observed_by_date.items():
             item = evidence_by_key.get((series.productId, day))
             if item is None:
                 excluded_unqualified_days += 1
+                exclusion_reasons["missing_completeness_evidence"] += 1
                 continue
             if (
                 sales_profile is not None
@@ -124,6 +133,7 @@ def _apply_observation_evidence(
             ):
                 excluded_unqualified_days += 1
                 evidence_excluded_for_unqualifiable_sales += 1
+                exclusion_reasons["duplicate_or_ambiguous_sale_identity"] += 1
                 if (
                     item.unitsSold == 0
                     and sales_profile.has_raw_sales_for_date(series.productId, day)
@@ -143,6 +153,16 @@ def _apply_observation_evidence(
                 qualified_by_date[day] = row
             else:
                 excluded_unqualified_days += 1
+                # Primary reason precedence for a recorded observation:
+                # duplicate/ambiguous identity, missing completeness evidence,
+                # incomplete feed, unavailable inventory, then demand censoring.
+                # Secondary failures are not also counted in this primary breakdown.
+                if item.completeness != "complete":
+                    exclusion_reasons["incomplete_sales_feed"] += 1
+                elif item.availability != "available":
+                    exclusion_reasons["inventory_unavailable"] += 1
+                elif item.demandCensoring != "none":
+                    exclusion_reasons["demand_censoring"] += 1
 
         for (product_id, day), item in evidence_by_key.items():
             if product_id != series.productId:
@@ -154,7 +174,6 @@ def _apply_observation_evidence(
                 and sales_profile is not None
                 and sales_profile.has_unqualifiable_sales_for_date(series.productId, day)
             ):
-                excluded_unqualified_days += 1
                 evidence_excluded_for_unqualifiable_sales += 1
                 if sales_profile.has_raw_sales_for_date(series.productId, day):
                     zero_evidence_excluded_for_raw_sales += 1
@@ -164,7 +183,6 @@ def _apply_observation_evidence(
                 and sales_profile is not None
                 and sales_profile.has_raw_sales_for_date(series.productId, day)
             ):
-                excluded_unqualified_days += 1
                 zero_evidence_excluded_for_raw_sales += 1
                 continue
             if item.unitsSold != 0:
@@ -181,8 +199,6 @@ def _apply_observation_evidence(
                 qualified_by_date[day] = DemandObservation(
                     date=day, observedQuantity=0, saleCount=0
                 )
-            else:
-                excluded_unqualified_days += 1
 
         qualified_rows = [qualified_by_date[day] for day in sorted(qualified_by_date)]
         first_date = series.firstObservedDate
@@ -196,14 +212,31 @@ def _apply_observation_evidence(
             history_span_days = (end - start).days + 1
             qualified_dates = {row.date for row in qualified_rows}
             missing_dates = [
-                (start + timedelta(days=offset)).isoformat()
-                for offset in range(history_span_days)
-                if (start + timedelta(days=offset)).isoformat() not in qualified_dates
+                day for day in series.missingDates
+                if day not in qualified_dates
             ]
         else:
             # Preserve the source history window and its known gaps for audit when
             # every day is excluded; no model receives these unqualified rows.
             missing_dates = list(series.missingDates)
+        original_observation_count = len(observed_by_date)
+        qualified_original_count = sum(
+            1 for day in observed_by_date if day in qualified_by_date
+        )
+        excluded_observation_count = original_observation_count - qualified_original_count
+        notes.append(
+            "Task A1: "
+            f"product={series.productId}; "
+            "originalRecordedObservations="
+            f"{original_observation_count}; "
+            "qualifiedModelInputObservations="
+            f"{len(qualified_rows)} (includes synthesized zero-sales observations); "
+            "excludedRecordedObservations="
+            f"{excluded_observation_count}; "
+            f"missingCalendarDates={len(missing_dates)}; "
+            "exclusionReasons="
+            f"{','.join(f'{reason}={count}' for reason, count in exclusion_reasons.items())}"
+        )
         qualified_products.append(series.model_copy(update={
             "firstObservedDate": first_date,
             "lastObservedDate": last_date,
@@ -214,7 +247,6 @@ def _apply_observation_evidence(
             "missingDates": missing_dates,
         }))
 
-    notes = list(dataset.notes)
     notes.append(
         "Task 11B: only days with explicit complete-feed, available-inventory, and uncensored-demand evidence are eligible for forecasting; recorded sales rows alone do not establish completeness. Missing or unsupported days remain unknown and are not zero-imputed."
     )
@@ -292,7 +324,12 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
     else:
         profile = profile_retail_sales([], payload.stockEvents, payload.observationEvidence)
         dataset = payload.dataset
-    # Bound work from the submitted dataset before evidence filtering can reduce
+
+    # Capture original observation counts per product before qualification
+    # These counts describe observations in the prepared source dataset; they
+    # do not include invalid or repeated raw sale rows removed by profiling.
+    original_observation_counts = {p.productId: p.observationCount for p in dataset.products}
+
     # the number of observations that proceed into forecasting.
     submitted_product_count = len(dataset.products)
     submitted_history_days = [series.historySpanDays for series in dataset.products]
@@ -317,6 +354,14 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
     prepared_sale_count = sum(
         row.saleCount for series in dataset.products for row in series.observations
     )
+    source_series_metadata = {
+        series.productId: {
+            "observationCount": series.observationCount,
+            "historySpanDays": series.historySpanDays,
+            "missingDatesCount": len(series.missingDates),
+        }
+        for series in dataset.products
+    }
     dataset = _apply_observation_evidence(dataset, payload.observationEvidence, profile)
     profile = replace(profile, report=profile.report.model_copy(update={
         "prepared_sale_count": prepared_sale_count,
@@ -480,6 +525,54 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
             if use_advanced and result is not None and result.fallback_model
             else baseline.modelName
         )
+        source_meta = source_series_metadata.get(series.productId, {})
+        qualification_note = next(
+            (
+                note
+                for note in dataset.notes
+                if note.startswith("Task A1: ") and f"product={series.productId};" in note
+            ),
+            None,
+        )
+        readiness_note = None
+        if baseline.status == "insufficient_history":
+            source_count = int(source_meta.get("observationCount", 0))
+            qualified_count = series.observationCount
+            if source_count == 0:
+                readiness_note = (
+                    "Insufficient forecasting history: no source observations were available "
+                    "for this product."
+                )
+            elif qualified_count == 0:
+                readiness_note = (
+                    f"Insufficient forecasting history: {source_count} source observations "
+                    f"were available, but none remain after evidence qualification."
+                )
+            else:
+                readiness_note = (
+                    f"Insufficient forecasting history: {qualified_count} qualified observations "
+                    f"remain, but the forecasting service found insufficient history."
+                )
+        elif baseline.status == "limited_history":
+            readiness_note = (
+                f"Limited forecasting history: {series.observationCount} qualified observations "
+                f"span {series.historySpanDays} calendar days."
+            )
+        elif baseline.status == "intermittent_demand":
+            readiness_note = (
+                f"Intermittent demand: {len(series.missingDates)} missing calendar dates "
+                f"remain within the {series.historySpanDays}-day qualified history span."
+            )
+        else:
+            readiness_note = (
+                f"Ready: {series.observationCount} qualified observations span "
+                f"{series.historySpanDays} calendar days."
+            )
+        product_notes = list(baseline.notes)
+        if qualification_note:
+            product_notes.append(qualification_note)
+        if readiness_note:
+            product_notes.append(readiness_note)
         advanced_forecasts.append(
             baseline.model_copy(
                 update={
@@ -490,6 +583,7 @@ def generate_forecast(payload: ForecastRequest) -> DemandForecastResponse:
                     "advancedEvaluation": advanced_evaluation,
                     "fallbackUsed": fallback_used,
                     "warnings": warnings,
+                    "notes": product_notes,
                     "forecast_run_id": forecast_run_id,
                 }
             )
